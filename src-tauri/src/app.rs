@@ -160,7 +160,17 @@ fn do_start(app: &AppHandle) -> Result<RecordingInfo, String> {
         final_threads: settings.final_threads,
         loader: Arc::new(CrispLoader),
         sink: Arc::new(TauriSink { app: app.clone() }),
-        capture: notate_core::device_capture(),
+        capture: notate_core::device_capture(notate_core::capture::CaptureOptions {
+            mic_device_id: settings.mic_device_id.clone(),
+            mic_device_name: settings.mic_device_name.clone(),
+            notify: {
+                let app = app.clone();
+                Arc::new(move |msg: String| {
+                    eprintln!("[notate] {msg}");
+                    let _ = app.emit("warning", msg);
+                })
+            },
+        }),
         vad: VadConfig::default(),
     };
     let session = RecordingSession::start(cfg).map_err(|e| format!("録音を始められません: {e:#}"))?;
@@ -317,6 +327,15 @@ fn save_settings(app: AppHandle, settings: Settings) -> Result<StateView, String
     Ok(state_view(&app))
 }
 
+/// 入力デバイスの一覧（有効なものだけ）。COM を使うので専用スレッドで取る。
+#[tauri::command]
+fn list_input_devices() -> Result<Vec<notate_core::capture::InputDevice>, String> {
+    std::thread::spawn(notate_core::capture::list_input_devices)
+        .join()
+        .map_err(|_| "マイクの一覧を取れませんでした".to_string())?
+        .map_err(|e| format!("マイクの一覧を取れませんでした: {e:#}"))
+}
+
 #[tauri::command]
 async fn pick_folder(app: AppHandle) -> Option<String> {
     let p = app.dialog().file().blocking_pick_folder()?;
@@ -435,6 +454,7 @@ pub fn run() {
             stop_recording,
             mark_star,
             save_settings,
+            list_input_devices,
             pick_folder,
             open_folder,
             show_main_window,

@@ -361,8 +361,46 @@ for (const id of ['s-key-rec', 's-key-star']) {
     if (v) $(id).value = v;
   });
 }
+// マイクの選択欄。value は WASAPI のデバイス ID（空 = Windows の既定）
+async function fillMicSelect(s) {
+  const sel = $('s-mic');
+  sel.replaceChildren();
+  let devices = [];
+  let failed = null;
+  try {
+    devices = await invoke('list_input_devices');
+  } catch (e) {
+    failed = String(e);
+  }
+  const def = devices.find((d) => d.is_default);
+  const first = document.createElement('option');
+  first.value = '';
+  first.textContent = def ? `Windows の既定（今は ${def.name}）` : 'Windows の既定';
+  sel.appendChild(first);
+  for (const d of devices) {
+    const o = document.createElement('option');
+    o.value = d.id;
+    o.textContent = d.name;
+    sel.appendChild(o);
+  }
+  let note = '';
+  if (s.mic_device_id && !devices.some((d) => d.id === s.mic_device_id)) {
+    // 選んだマイクが今は無い: 項目は残し、録音時は既定に戻ることを伝える
+    const o = document.createElement('option');
+    o.value = s.mic_device_id;
+    o.dataset.name = s.mic_device_name || '';
+    o.textContent = `${s.mic_device_name || '選んだマイク'}（見つかりません）`;
+    sel.appendChild(o);
+    note = '選んだマイクが見つからないため、録音は Windows の既定のマイクで行います。';
+  }
+  sel.value = s.mic_device_id || '';
+  if (failed) note = failed;
+  if (S.recording) note += (note ? ' ' : '') + '録音中です。変更は次の録音から反映されます。';
+  $('s-mic-hint').textContent = note;
+}
 function openSettings() {
   const s = S.settings;
+  fillMicSelect(s);
   $('s-root').value = s.root_dir;
   $('s-root').placeholder = S.defaultRoot;
   $('s-root-hint').textContent = `空にすると ${S.defaultRoot} に保存します`;
@@ -380,12 +418,20 @@ $('s-pick').addEventListener('click', async () => {
   const p = await invoke('pick_folder');
   if (p) $('s-root').value = p;
 });
+// 選んだマイクの表示名（既定を選んだときは空）
+function micName() {
+  const o = $('s-mic').selectedOptions[0];
+  if (!o || !o.value) return '';
+  return o.dataset.name !== undefined ? o.dataset.name : o.textContent;
+}
 $('dlg-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const next = {
     root_dir: $('s-root').value.trim(),
     nano_model: $('s-nano').value.trim(),
     big_model: $('s-big').value.trim(),
+    mic_device_id: $('s-mic').value,
+    mic_device_name: micName(),
     shortcut_record: $('s-key-rec').value.trim(),
     shortcut_star: $('s-key-star').value.trim(),
     live_threads: Math.max(1, parseInt($('s-live-threads').value, 10) || 4),

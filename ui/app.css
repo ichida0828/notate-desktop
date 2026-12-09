@@ -81,6 +81,10 @@
   font: inherit; color: var(--ink); background: var(--bg);
   border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; width: 100%;
 }
+.dlg select {
+  font: inherit; color: var(--ink); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; width: 100%;
+}
 .dlg .row { display: flex; gap: 8px; }
 .dlg .row.two { gap: 16px; }
 .dlg .row.two label { flex: 1; }

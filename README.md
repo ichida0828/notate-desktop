@@ -26,6 +26,7 @@ PC で再生しているオンライン授業や会議の音と、自分のマ�
 
 - 保存先のルートは設定で選べる（既定は `ドキュメント\Notate`）。
 - 設定は Tauri のアプリ設定フォルダの `settings.json`（`%APPDATA%\app.notate.desktop\settings.json`）。
+- 録音に使うマイクは設定画面の「マイク」で選べる（既定は「Windows の既定」）。選んだマイクは WASAPI のデバイス ID と表示名で `settings.json` の `mic_device_id`・`mic_device_name` に覚える（空 = Windows の既定。項目が無い古い設定も読める）。開くたびに一覧を取り直す。録音中に変えても、反映は次の録音から。選んだマイクが見つからない（外した等）ときは、既定のマイクで録音して画面に知らせる。PC の音（ループバック）は常に既定の出力。
 
 ## 作り方（開発用）
 
@@ -86,6 +87,14 @@ WAV（16kHz）の先頭を VAD で区切って、モデルで文字にします�
 ```powershell
 cargo run -p notate-asr --bin transcribe-file -- C:\Users\<ユーザー>\notate-bench\audio\lecture30.wav --seconds 150
 # 2B で: --big を付ける。モデルやスレッド数: --model <gguf> --threads 6
+```
+
+### 6. マイクの確認（音声デバイスが要る）
+
+入力デバイスの一覧を出し、マイクを 4 秒拾って届いた量と音の大きさを表示します。設定のマイクで拾う（引数なし）／`-- --default` で既定のマイク／`-- <デバイスID>` で指定のマイク。無音（peak が 0 付近）なら、選んだマイクが違う可能性があります。
+
+```powershell
+cargo run -p notate-core --example mic_check
 ```
 
 ## フォルダの構成

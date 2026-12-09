@@ -14,10 +14,10 @@ pub mod transcript;
 pub mod vad;
 pub mod wav;
 
-/// 実際のマイク・ループバックを使う録音関数（Windows のみ）
+/// 実際のマイク・ループバックを使う録音関数（Windows のみ）。マイクの選び方は `opts`。
 #[cfg(windows)]
-pub fn device_capture() -> session::CaptureFn {
-    std::sync::Arc::new(capture::run_capture)
+pub fn device_capture(opts: capture::CaptureOptions) -> session::CaptureFn {
+    std::sync::Arc::new(move |speaker, start, stop, tx| capture::run_capture_with(speaker, start, stop, tx, &opts))
 }
 
 /// Windows 以外では録音できない

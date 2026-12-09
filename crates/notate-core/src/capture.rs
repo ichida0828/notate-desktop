@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
+use serde::Serialize;
+use wasapi::{AudioClient, DeviceEnumerator, DeviceState, Direction, SampleType, StreamMode, WaveFormat};
 
 use crate::resample::ToMono16k;
 use crate::wav::SAMPLE_RATE;
@@ -26,12 +27,86 @@ fn we<E: std::fmt::Display>(e: E) -> anyhow::Error {
     anyhow!("{e}")
 }
 
-/// 既定のデバイスを開く。まず Windows に 16kHz モノラルへ変換してもらい、だめなら機器の形式で開いて自分で変換する。
-fn open_client(speaker: Speaker) -> Result<(AudioClient, InputFormat)> {
-    // マイクは入力デバイス、PC の音は出力デバイスをループバックで開く
-    let dir = if speaker == Speaker::Me { Direction::Capture } else { Direction::Render };
+/// 入力デバイス（マイク）の情報。画面の選択欄に出す
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct InputDevice {
+    /// WASAPI のデバイス ID
+    pub id: String,
+    /// 表示名
+    pub name: String,
+    /// Windows の既定の入力か
+    pub is_default: bool,
+}
+
+/// 有効な入力デバイスの一覧。COM を使うので、呼ぶスレッドで MTA を初期化する。
+pub fn list_input_devices() -> Result<Vec<InputDevice>> {
+    let _ = wasapi::initialize_mta();
     let enumerator = DeviceEnumerator::new().map_err(we)?;
-    let device = enumerator.get_default_device(dir).map_err(we)?;
+    let default_id = enumerator.get_default_device(Direction::Capture).ok().and_then(|d| d.get_id().ok());
+    let col = enumerator.get_device_collection(Direction::Capture).map_err(we)?;
+    let mut out = Vec::new();
+    for dev in &col {
+        let Ok(dev) = dev else { continue };
+        if !matches!(dev.get_state(), Ok(DeviceState::Active)) {
+            continue;
+        }
+        let Ok(id) = dev.get_id() else { continue };
+        let name = dev.get_friendlyname().unwrap_or_else(|_| "（名前を取得できません）".into());
+        let is_default = default_id.as_deref() == Some(id.as_str());
+        out.push(InputDevice { id, name, is_default });
+    }
+    Ok(out)
+}
+
+/// 録音に使うデバイスの選び方
+#[derive(Clone)]
+pub struct CaptureOptions {
+    /// マイクのデバイス ID。空なら Windows の既定
+    pub mic_device_id: String,
+    /// 保存した表示名（案内文用）
+    pub mic_device_name: String,
+    /// 選んだマイクが見つからず既定に戻したときなどの知らせ先
+    pub notify: Arc<dyn Fn(String) + Send + Sync>,
+}
+
+impl CaptureOptions {
+    /// 既定のマイクを使い、知らせはログに出すだけ
+    pub fn default_mic() -> Self {
+        CaptureOptions {
+            mic_device_id: String::new(),
+            mic_device_name: String::new(),
+            notify: Arc::new(|m| eprintln!("[notate] {m}")),
+        }
+    }
+}
+
+/// 開くデバイスを選ぶ。マイクは設定の ID を優先し、見つからない・無効なら既定に戻して知らせる。
+/// PC の音は常に既定の出力（ループバック）。
+fn pick_device(enumerator: &DeviceEnumerator, speaker: Speaker, opts: &CaptureOptions) -> Result<wasapi::Device> {
+    if speaker != Speaker::Me {
+        return enumerator.get_default_device(Direction::Render).map_err(we);
+    }
+    let id = opts.mic_device_id.trim();
+    if !id.is_empty() {
+        let chosen = enumerator
+            .get_device(id)
+            .ok()
+            .filter(|d| matches!(d.get_state(), Ok(DeviceState::Active)));
+        match chosen {
+            Some(d) => return Ok(d),
+            None => {
+                let label = if opts.mic_device_name.is_empty() { id } else { opts.mic_device_name.as_str() };
+                (opts.notify)(format!("選んだマイク「{label}」が見つからないので、Windows の既定のマイクで録音します"));
+            }
+        }
+    }
+    enumerator.get_default_device(Direction::Capture).map_err(we)
+}
+
+/// デバイスを開く。まず Windows に 16kHz モノラルへ変換してもらい、だめなら機器の形式で開いて自分で変換する。
+fn open_client(speaker: Speaker, opts: &CaptureOptions) -> Result<(AudioClient, InputFormat)> {
+    let enumerator = DeviceEnumerator::new().map_err(we)?;
+    let device = pick_device(&enumerator, speaker, opts)?;
 
     let want = WaveFormat::new(32, 32, SampleType::Float, SAMPLE_RATE as usize, 1, None);
     let mode = StreamMode::PollingShared { autoconvert: true, buffer_duration_hns: 10_000_000 };
@@ -67,8 +142,19 @@ fn mode_no_convert() -> StreamMode {
 
 /// `stop` が立つまで拾い続ける。デバイスを開けないときは `Err`。
 pub fn run_capture(speaker: Speaker, start: Instant, stop: Arc<AtomicBool>, tx: Sender<TrackMsg>) -> Result<()> {
+    run_capture_with(speaker, start, stop, tx, &CaptureOptions::default_mic())
+}
+
+/// デバイスの選び方を指定して拾う。
+pub fn run_capture_with(
+    speaker: Speaker,
+    start: Instant,
+    stop: Arc<AtomicBool>,
+    tx: Sender<TrackMsg>,
+    opts: &CaptureOptions,
+) -> Result<()> {
     let _ = wasapi::initialize_mta();
-    let (client, fmt) = open_client(speaker)?;
+    let (client, fmt) = open_client(speaker, opts)?;
     let cap = client.get_audiocaptureclient().map_err(we)?;
     client.start_stream().map_err(we)?;
 

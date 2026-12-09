@@ -21,6 +21,10 @@ pub struct Settings {
     pub live_threads: u32,
     /// 作り直しのスレッド数
     pub final_threads: u32,
+    /// 録音に使うマイクの WASAPI デバイス ID。空なら Windows の既定
+    pub mic_device_id: String,
+    /// 選んだマイクの表示名（見つからないときの案内用）
+    pub mic_device_name: String,
 }
 
 impl Default for Settings {
@@ -34,6 +38,8 @@ impl Default for Settings {
             shortcut_star: "Ctrl+Alt+B".into(),
             live_threads: 4,
             final_threads: 6,
+            mic_device_id: String::new(),
+            mic_device_name: String::new(),
         }
     }
 }
@@ -98,6 +104,34 @@ mod tests {
         s.root_dir = "D:\\録音".into();
         s.save(&p).unwrap();
         assert_eq!(Settings::load(&p), s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn マイクの項目が無い古い設定でも読めて既定のマイクになる() {
+        let dir = std::env::temp_dir().join(format!("notate-set3-{}", std::process::id()));
+        let p = dir.join("settings.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&p, "{\"shortcut_record\": \"Ctrl+Alt+Q\", \"live_threads\": 2}").unwrap();
+        let s = Settings::load(&p);
+        assert_eq!(s.mic_device_id, "");
+        assert_eq!(s.mic_device_name, "");
+        assert_eq!(s.shortcut_record, "Ctrl+Alt+Q");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn マイクの項目を保存して読み直せる() {
+        let dir = std::env::temp_dir().join(format!("notate-set4-{}", std::process::id()));
+        let p = dir.join("settings.json");
+        let mut s = Settings::default();
+        s.mic_device_id = "{0.0.1.00000000}.{abc-123}".into();
+        s.mic_device_name = "マイク配列 (Senary Audio)".into();
+        s.save(&p).unwrap();
+        let t = Settings::load(&p);
+        assert_eq!(t.mic_device_id, "{0.0.1.00000000}.{abc-123}");
+        assert_eq!(t.mic_device_name, "マイク配列 (Senary Audio)");
+        assert_eq!(t, s);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
