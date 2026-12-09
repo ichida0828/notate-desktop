@@ -1,0 +1,22 @@
+[package]
+name = "notate-asr"
+version = "0.1.0"
+edition = "2021"
+description = "CrispASR を使った文字起こし（Transcriber の実体）と、WAV を文字にする確認用ツール"
+publish = false
+
+# crispasr.dll を読み込む実行ファイルは、テストとして実行しない（DLL を同じ場所に置いた本体だけが動く）
+[lib]
+test = false
+doctest = false
+
+[[bin]]
+name = "transcribe-file"
+path = "src/bin/transcribe-file.rs"
+test = false
+
+[dependencies]
+notate-core = { path = "../notate-core" }
+anyhow = "1"
+# CrispASR のソースは別の場所にある（変更しない）。README の「CrispASR の用意」を参照
+crispasr-sys = { path = "../../../lecture-transcriber/third_party/CrispASR/crispasr-sys" }

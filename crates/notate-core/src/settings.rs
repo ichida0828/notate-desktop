@@ -1,0 +1,112 @@
+//! 設定（settings.json）。Tauri のアプリ設定フォルダに置く。
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    /// 録音の保存先のルート。空なら `ドキュメント\Notate`
+    pub root_dir: String,
+    /// その場の文字起こしに使うモデル（Cohere Transcribe 2 Nano）
+    pub nano_model: String,
+    /// 録音後の作り直しに使うモデル（Cohere Transcribe 2、2B）
+    pub big_model: String,
+    /// 録音の開始・停止
+    pub shortcut_record: String,
+    /// ★（今の時刻に印）
+    pub shortcut_star: String,
+    /// 録音中の文字起こしのスレッド数
+    pub live_threads: u32,
+    /// 作り直しのスレッド数
+    pub final_threads: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let home = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
+        Settings {
+            root_dir: String::new(),
+            nano_model: format!("{home}\\models\\cohere-transcribe-2-nano\\cohere-transcribe-2-nano-q8_0.gguf"),
+            big_model: format!("{home}\\models\\cohere-transcribe-2\\cohere-transcribe-2-q5_k.gguf"),
+            shortcut_record: "Ctrl+Alt+R".into(),
+            shortcut_star: "Ctrl+Alt+B".into(),
+            live_threads: 4,
+            final_threads: 6,
+        }
+    }
+}
+
+impl Settings {
+    /// 読めない・無いときは既定値。足りない項目は既定値で埋める。
+    pub fn load(path: &Path) -> Settings {
+        match std::fs::read_to_string(path) {
+            Ok(s) => serde_json::from_str(s.trim_start_matches('\u{feff}')).unwrap_or_default(),
+            Err(_) => Settings::default(),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let s = serde_json::to_string_pretty(self)?;
+        std::fs::write(path, s).with_context(|| format!("{} に書けません", path.display()))
+    }
+
+    /// 保存先のルート。空なら `default_root`（ドキュメント\Notate）。
+    pub fn root(&self, default_root: &Path) -> PathBuf {
+        if self.root_dir.trim().is_empty() {
+            default_root.to_path_buf()
+        } else {
+            PathBuf::from(self.root_dir.trim())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 既定のショートカットとスレッド数() {
+        let s = Settings::default();
+        assert_eq!(s.shortcut_record, "Ctrl+Alt+R");
+        assert_eq!(s.shortcut_star, "Ctrl+Alt+B");
+        assert!(s.nano_model.ends_with("cohere-transcribe-2-nano-q8_0.gguf"));
+        assert!(s.big_model.ends_with("cohere-transcribe-2-q5_k.gguf"));
+    }
+
+    #[test]
+    fn 一部の項目だけの設定でも読めて残りは既定() {
+        let dir = std::env::temp_dir().join(format!("notate-set-{}", std::process::id()));
+        let p = dir.join("settings.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&p, "\u{feff}{\"shortcut_star\": \"Ctrl+Alt+S\"}").unwrap();
+        let s = Settings::load(&p);
+        assert_eq!(s.shortcut_star, "Ctrl+Alt+S");
+        assert_eq!(s.shortcut_record, "Ctrl+Alt+R");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 保存して読み直せる() {
+        let dir = std::env::temp_dir().join(format!("notate-set2-{}", std::process::id()));
+        let p = dir.join("sub").join("settings.json");
+        let mut s = Settings::default();
+        s.root_dir = "D:\\録音".into();
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p), s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 保存先が空なら既定を使う() {
+        let s = Settings::default();
+        assert_eq!(s.root(Path::new("X:\\Notate")), PathBuf::from("X:\\Notate"));
+        let mut t = s.clone();
+        t.root_dir = "D:\\a".into();
+        assert_eq!(t.root(Path::new("X:\\Notate")), PathBuf::from("D:\\a"));
+    }
+}

@@ -1,0 +1,199 @@
+//! 保存先（普通のフォルダ）の読み書き。録音 1 回が `YYYY-MM-DD_HHMM` のフォルダ 1 つ。
+
+use crate::transcript::{build_transcript_md, RecordingMeta};
+use anyhow::{anyhow, bail, Context, Result};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+
+/// 一覧に出す 1 件
+#[derive(Debug, Clone, Serialize)]
+pub struct RecordingSummary {
+    pub id: String,
+    pub started_at: String,
+    pub duration_ms: u64,
+    pub star_count: usize,
+    pub line_count: usize,
+    pub model: String,
+    pub refine: String,
+}
+
+/// フォルダ名として安全な id か（`..` や区切り文字を弾く）
+pub fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+pub fn recording_dir(root: &Path, id: &str) -> Result<PathBuf> {
+    if !valid_id(id) {
+        bail!("録音の名前が正しくありません: {id}");
+    }
+    Ok(root.join(id))
+}
+
+/// 新しい録音フォルダを作る。同じ分に 2 回目なら `_2`、`_3` … を付ける。
+pub fn create_recording_dir(root: &Path, now: chrono::NaiveDateTime) -> Result<(String, PathBuf)> {
+    std::fs::create_dir_all(root).with_context(|| format!("{} を作れません", root.display()))?;
+    let base = now.format("%Y-%m-%d_%H%M").to_string();
+    let mut id = base.clone();
+    let mut n = 2;
+    while root.join(&id).exists() {
+        id = format!("{base}_{n}");
+        n += 1;
+    }
+    let dir = root.join(&id);
+    std::fs::create_dir(&dir)?;
+    Ok((id, dir))
+}
+
+/// meta.json と transcript.md を書く（一度別名に書いてから置き換える）
+pub fn save_meta(dir: &Path, meta: &RecordingMeta) -> Result<()> {
+    let json = serde_json::to_string_pretty(meta)?;
+    write_atomic(&dir.join("meta.json"), json.as_bytes())?;
+    let title = meta.started_at.get(..16).unwrap_or(&meta.started_at);
+    let md = build_transcript_md(&format!("{title} の録音"), &meta.lines);
+    write_atomic(&dir.join("transcript.md"), md.as_bytes())?;
+    Ok(())
+}
+
+fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, data).with_context(|| format!("{} に書けません", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("{} に置き換えられません", path.display()))?;
+    Ok(())
+}
+
+pub fn load_meta(dir: &Path) -> Result<RecordingMeta> {
+    let s = std::fs::read_to_string(dir.join("meta.json")).with_context(|| format!("{} の meta.json を読めません", dir.display()))?;
+    Ok(serde_json::from_str(s.trim_start_matches('\u{feff}'))?)
+}
+
+/// 新しい順の一覧。meta.json の無いフォルダは飛ばす。
+pub fn list(root: &Path) -> Vec<RecordingSummary> {
+    let Ok(rd) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut out: Vec<RecordingSummary> = rd
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !valid_id(&name) {
+                return None;
+            }
+            let m = load_meta(&e.path()).ok()?;
+            Some(RecordingSummary {
+                id: name,
+                started_at: m.started_at.clone(),
+                duration_ms: m.duration_ms,
+                star_count: m.star_count(),
+                line_count: m.lines.iter().filter(|l| !l.text.trim().is_empty()).count(),
+                model: m.model.clone(),
+                refine: m.refine.clone(),
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.id.cmp(&a.id));
+    out
+}
+
+/// 行の★を付け外しして保存する
+pub fn set_line_star(root: &Path, id: &str, index: usize, star: bool) -> Result<RecordingMeta> {
+    let dir = recording_dir(root, id)?;
+    let mut meta = load_meta(&dir)?;
+    let line = meta.lines.get_mut(index).ok_or_else(|| anyhow!("行 {index} はありません"))?;
+    line.star = star;
+    save_meta(&dir, &meta)?;
+    Ok(meta)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::transcript::{Line, Speaker};
+    use chrono::NaiveDate;
+
+    fn root(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("notate-lib-{}-{}", std::process::id(), name));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn meta(id: &str) -> RecordingMeta {
+        RecordingMeta {
+            version: 1,
+            id: id.into(),
+            started_at: "2026-12-09 19:30:12".into(),
+            duration_ms: 90_000,
+            model: "nano".into(),
+            refine: "none".into(),
+            stars_ms: vec![],
+            lines: vec![
+                Line { start_ms: 1000, end_ms: 2000, speaker: Speaker::Me, text: "あ".into(), star: false },
+                Line { start_ms: 3000, end_ms: 4000, speaker: Speaker::Other, text: "い".into(), star: true },
+            ],
+        }
+    }
+
+    #[test]
+    fn フォルダ名は日時で_同じ分なら連番() {
+        let r = root("create");
+        let t = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap().and_hms_opt(19, 30, 5).unwrap();
+        let (a, _) = create_recording_dir(&r, t).unwrap();
+        let (b, dir_b) = create_recording_dir(&r, t).unwrap();
+        assert_eq!(a, "2026-12-09_1930");
+        assert_eq!(b, "2026-12-09_1930_2");
+        assert!(dir_b.is_dir());
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn 保存すると_meta_と_transcript_が並ぶ() {
+        let r = root("save");
+        std::fs::create_dir_all(r.join("2026-12-09_1930")).unwrap();
+        let dir = r.join("2026-12-09_1930");
+        save_meta(&dir, &meta("2026-12-09_1930")).unwrap();
+        let md = std::fs::read_to_string(dir.join("transcript.md")).unwrap();
+        assert!(md.contains("[00:01] 自分: あ\n"));
+        assert!(md.contains("[00:03] 相手: い ★\n"));
+        assert!(!dir.join("meta.tmp").exists());
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn 一覧は新しい順で_meta_の無いフォルダは出さない() {
+        let r = root("list");
+        for id in ["2026-12-08_1000", "2026-12-09_1930"] {
+            std::fs::create_dir_all(r.join(id)).unwrap();
+            save_meta(&r.join(id), &meta(id)).unwrap();
+        }
+        std::fs::create_dir_all(r.join("関係ないフォルダ")).unwrap();
+        std::fs::create_dir_all(r.join("2026-12-10_0900")).unwrap();
+        let l = list(&r);
+        assert_eq!(l.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["2026-12-09_1930", "2026-12-08_1000"]);
+        assert_eq!(l[0].star_count, 1);
+        assert_eq!(l[0].line_count, 2);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn 行の星を付け外しできる() {
+        let r = root("star");
+        let id = "2026-12-09_1930";
+        std::fs::create_dir_all(r.join(id)).unwrap();
+        save_meta(&r.join(id), &meta(id)).unwrap();
+        let m = set_line_star(&r, id, 0, true).unwrap();
+        assert!(m.lines[0].star);
+        let m = set_line_star(&r, id, 1, false).unwrap();
+        assert!(!m.lines[1].star);
+        assert!(set_line_star(&r, id, 9, true).is_err());
+        let md = std::fs::read_to_string(r.join(id).join("transcript.md")).unwrap();
+        assert!(md.contains("自分: あ ★"));
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn 危ない_id_は弾く() {
+        assert!(!valid_id("../x"));
+        assert!(!valid_id("a/b"));
+        assert!(!valid_id(""));
+        assert!(valid_id("2026-12-09_1930_2"));
+        assert!(recording_dir(Path::new("C:\\x"), "..\\y").is_err());
+    }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "notate-core"
+version = "0.1.0"
+edition = "2021"
+description = "Notate デスクトップ版の中核（録音・区切り・保存）。画面にも CrispASR にも依存しない"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+log = "0.4"
+chrono = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+wasapi = "0.28"

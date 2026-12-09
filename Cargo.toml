@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/notate-core", "crates/notate-asr", "src-tauri"]
+# `cargo run` / `cargo build` は画面つきのアプリ（src-tauri）だけを対象にする。
+# テストは `cargo test --workspace` で全部回す。
+default-members = ["src-tauri"]
+
+[profile.dev]
+# 開発ビルドでも文字起こしが極端に遅くならないように、依存クレートだけ最適化する
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

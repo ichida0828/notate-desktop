@@ -1,0 +1,68 @@
+/* Notate 共通の見た目。白・灰・黒が基調。赤は録音と★、青は選択と進み具合。明るさは Windows の設定に合わせる。 */
+:root {
+  --bg: #f5f5f7;
+  --panel: #ffffff;
+  --ink: #1c1c1e;
+  --sub: #6e6e73;
+  --faint: #a1a1a6;
+  --line: #e4e4e9;
+  --hover: #efeff3;
+  --blue: #0a64e8;
+  --blue-soft: #e5efff;
+  --red: #e53935;
+  --red-soft: #fdeceb;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 4px 16px rgba(0, 0, 0, 0.06);
+  --radius: 10px;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131315;
+    --panel: #1c1c1f;
+    --ink: #f2f2f7;
+    --sub: #9a9aa2;
+    --faint: #6b6b73;
+    --line: #2d2d32;
+    --hover: #26262a;
+    --blue: #5aa2ff;
+    --blue-soft: #16294a;
+    --red: #ff6a61;
+    --red-soft: #3a1c1b;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 16px rgba(0, 0, 0, 0.35);
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.6 "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Meiryo UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+button:hover { background: var(--hover); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+kbd {
+  font: 11px/1 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color: var(--sub);
+  background: var(--hover);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 5px;
+}
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); display: inline-block; flex: none; }
+.sub { color: var(--sub); font-size: 12.5px; }
+.star { color: var(--red); }
+[hidden] { display: none !important; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--faint); background-clip: content-box; border: 2px solid transparent; }
