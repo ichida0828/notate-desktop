@@ -4,10 +4,14 @@ pub mod aec;
 pub mod asr;
 #[cfg(windows)]
 pub mod capture;
+pub mod export;
 pub mod library;
+pub mod notes;
 pub mod resample;
+pub mod search;
 pub mod session;
 pub mod settings;
+pub mod silence;
 pub mod timeline;
 pub mod track;
 pub mod transcript;

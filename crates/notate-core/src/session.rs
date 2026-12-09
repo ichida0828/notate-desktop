@@ -185,6 +185,7 @@ impl RecordingSession {
         assign_stars(&mut lines, &stars_ms);
         let mut meta = RecordingMeta {
             version: 1,
+            title: String::new(),
             id: id.clone(),
             started_at,
             duration_ms: samples * 1000 / SAMPLE_RATE as u64,
@@ -222,6 +223,7 @@ fn live_worker(cfg: Arc<SessionConfig>, rx: std::sync::mpsc::Receiver<AsrJob>) -
                     speaker: job.speaker,
                     text,
                     star: false,
+                    edited: false,
                 };
                 cfg.sink.emit(Event::Live(line.clone()));
                 lines.push(line);
@@ -236,6 +238,8 @@ fn live_worker(cfg: Arc<SessionConfig>, rx: std::sync::mpsc::Receiver<AsrJob>) -
 }
 
 /// 2B で同じ区切りを文字にし直し、本文を置き換える。読み込めなければ Nano の結果のまま。
+/// 本文を置き換えるので、本人が直した行（`RecordingMeta::edited_count`）があるときは、
+/// 呼ぶ側が先にユーザーへ確認すること（今は録音直後にだけ呼ぶので、直した行はまだ無い）。
 pub fn refine(cfg: &SessionConfig, dir: &Path, meta: &mut RecordingMeta, ranges: &[SegRange]) {
     let id = meta.id.clone();
     let sink = &cfg.sink;
@@ -277,6 +281,7 @@ pub fn refine(cfg: &SessionConfig, dir: &Path, meta: &mut RecordingMeta, ranges:
                 speaker: r.speaker,
                 text,
                 star: false,
+                edited: false,
             }),
             Ok(_) => {}
             Err(e) => {

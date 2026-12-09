@@ -1,6 +1,6 @@
 //! 保存先（普通のフォルダ）の読み書き。録音 1 回が `YYYY-MM-DD_HHMM` のフォルダ 1 つ。
 
-use crate::transcript::{build_transcript_md, RecordingMeta};
+use crate::transcript::{build_transcript_md, RecordingMeta, Speaker};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Serialize)]
 pub struct RecordingSummary {
     pub id: String,
+    /// 付けた題名（無ければ空）
+    pub title: String,
+    pub edited_count: usize,
     pub started_at: String,
     pub duration_ms: u64,
     pub star_count: usize,
@@ -48,8 +51,7 @@ pub fn create_recording_dir(root: &Path, now: chrono::NaiveDateTime) -> Result<(
 pub fn save_meta(dir: &Path, meta: &RecordingMeta) -> Result<()> {
     let json = serde_json::to_string_pretty(meta)?;
     write_atomic(&dir.join("meta.json"), json.as_bytes())?;
-    let title = meta.started_at.get(..16).unwrap_or(&meta.started_at);
-    let md = build_transcript_md(&format!("{title} の録音"), &meta.lines);
+    let md = build_transcript_md(&meta.heading(), &meta.lines);
     write_atomic(&dir.join("transcript.md"), md.as_bytes())?;
     Ok(())
 }
@@ -80,6 +82,8 @@ pub fn list(root: &Path) -> Vec<RecordingSummary> {
             let m = load_meta(&e.path()).ok()?;
             Some(RecordingSummary {
                 id: name,
+                title: m.title.trim().to_string(),
+                edited_count: m.edited_count(),
                 started_at: m.started_at.clone(),
                 duration_ms: m.duration_ms,
                 star_count: m.star_count(),
@@ -103,6 +107,33 @@ pub fn set_line_star(root: &Path, id: &str, index: usize, star: bool) -> Result<
     Ok(meta)
 }
 
+/// 行の文字（と話者）を直して保存する。時刻・★は変えない。何も変わらなければ「編集済み」にしない。
+pub fn update_line(root: &Path, id: &str, index: usize, text: &str, speaker: Speaker) -> Result<RecordingMeta> {
+    let dir = recording_dir(root, id)?;
+    let mut meta = load_meta(&dir)?;
+    let text = text.trim();
+    if text.is_empty() {
+        bail!("文字を空にはできません");
+    }
+    let line = meta.lines.get_mut(index).ok_or_else(|| anyhow!("行 {index} はありません"))?;
+    if line.text != text || line.speaker != speaker {
+        line.text = text.to_string();
+        line.speaker = speaker;
+        line.edited = true;
+        save_meta(&dir, &meta)?;
+    }
+    Ok(meta)
+}
+
+/// 題名を付ける（空なら日時に戻る）
+pub fn set_title(root: &Path, id: &str, title: &str) -> Result<RecordingMeta> {
+    let dir = recording_dir(root, id)?;
+    let mut meta = load_meta(&dir)?;
+    meta.title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    save_meta(&dir, &meta)?;
+    Ok(meta)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,6 +149,7 @@ mod tests {
     fn meta(id: &str) -> RecordingMeta {
         RecordingMeta {
             version: 1,
+            title: String::new(),
             id: id.into(),
             started_at: "2026-12-09 19:30:12".into(),
             duration_ms: 90_000,
@@ -125,8 +157,8 @@ mod tests {
             refine: "none".into(),
             stars_ms: vec![],
             lines: vec![
-                Line { start_ms: 1000, end_ms: 2000, speaker: Speaker::Me, text: "あ".into(), star: false },
-                Line { start_ms: 3000, end_ms: 4000, speaker: Speaker::Other, text: "い".into(), star: true },
+                Line { start_ms: 1000, end_ms: 2000, speaker: Speaker::Me, text: "あ".into(), star: false, edited: false },
+                Line { start_ms: 3000, end_ms: 4000, speaker: Speaker::Other, text: "い".into(), star: true, edited: false },
             ],
         }
     }
@@ -195,5 +227,84 @@ mod tests {
         assert!(!valid_id(""));
         assert!(valid_id("2026-12-09_1930_2"));
         assert!(recording_dir(Path::new("C:\\x"), "..\\y").is_err());
+    }
+
+    #[test]
+    fn 行を直すと_meta_と_transcript_に残り_読み直せる() {
+        let r = root("edit");
+        let id = "2026-12-09_1930";
+        std::fs::create_dir_all(r.join(id)).unwrap();
+        save_meta(&r.join(id), &meta(id)).unwrap();
+        // 文字だけ直す。時刻と★は保つ
+        let m = update_line(&r, id, 1, "  直した文。 ", Speaker::Other).unwrap();
+        assert_eq!(m.lines[1].text, "直した文。");
+        assert!(m.lines[1].edited && m.lines[1].star);
+        assert_eq!((m.lines[1].start_ms, m.lines[1].end_ms), (3000, 4000));
+        assert!(!m.lines[0].edited);
+        // 話者の付け替え
+        let m = update_line(&r, id, 0, "あ", Speaker::Other).unwrap();
+        assert_eq!(m.lines[0].speaker, Speaker::Other);
+        assert!(m.lines[0].edited);
+        // 読み直し
+        let back = load_meta(&r.join(id)).unwrap();
+        assert_eq!(back.edited_count(), 2);
+        let md = std::fs::read_to_string(r.join(id).join("transcript.md")).unwrap();
+        assert!(md.contains("[00:01] 相手: あ
+"));
+        assert!(md.contains("[00:03] 相手: 直した文。 ★
+"));
+        assert_eq!(list(&r)[0].edited_count, 2);
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn 同じ内容で確定しても編集済みにならない_空や範囲外は断る() {
+        let r = root("edit2");
+        let id = "2026-12-09_1930";
+        std::fs::create_dir_all(r.join(id)).unwrap();
+        save_meta(&r.join(id), &meta(id)).unwrap();
+        let m = update_line(&r, id, 0, "あ", Speaker::Me).unwrap();
+        assert!(!m.lines[0].edited);
+        assert!(update_line(&r, id, 0, "  ", Speaker::Me).is_err());
+        assert!(update_line(&r, id, 9, "x", Speaker::Me).is_err());
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn 古い_meta_json_は題名も編集の印も無くても読める() {
+        let r = root("old");
+        let id = "2026-12-09_1930";
+        std::fs::create_dir_all(r.join(id)).unwrap();
+        let old = r#"{"version":1,"id":"2026-12-09_1930","started_at":"2026-12-09 19:30:12","duration_ms":1000,"model":"2b","lines":[{"start_ms":0,"end_ms":500,"speaker":"me","text":"a"}]}"#;
+        std::fs::write(r.join(id).join("meta.json"), old).unwrap();
+        let m = load_meta(&r.join(id)).unwrap();
+        assert_eq!(m.title, "");
+        assert!(!m.lines[0].edited);
+        assert_eq!(m.display_title(), "2026-12-09 19:30");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn 題名は_meta_と_transcript_の見出しと一覧に出る() {
+        let r = root("title");
+        let id = "2026-12-09_1930";
+        std::fs::create_dir_all(r.join(id)).unwrap();
+        save_meta(&r.join(id), &meta(id)).unwrap();
+        let md = std::fs::read_to_string(r.join(id).join("transcript.md")).unwrap();
+        assert!(md.starts_with("# 2026-12-09 19:30 の録音
+"));
+        let m = set_title(&r, id, "  第3回   経済学  ").unwrap();
+        assert_eq!(m.title, "第3回 経済学");
+        let md = std::fs::read_to_string(r.join(id).join("transcript.md")).unwrap();
+        assert!(md.starts_with("# 第3回 経済学
+"));
+        assert_eq!(list(&r)[0].title, "第3回 経済学");
+        assert_eq!(load_meta(&r.join(id)).unwrap().display_title(), "第3回 経済学");
+        // 空に戻すと日時に戻る
+        let m = set_title(&r, id, " ").unwrap();
+        assert_eq!(m.display_title(), "2026-12-09 19:30");
+        let json = std::fs::read_to_string(r.join(id).join("meta.json")).unwrap();
+        assert!(!json.contains("\"title\""));
+        let _ = std::fs::remove_dir_all(&r);
     }
 }

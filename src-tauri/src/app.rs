@@ -2,10 +2,14 @@
 //! 録音や文字起こしの中身は notate-core / notate-asr にある。
 
 use notate_asr::CrispLoader;
+use notate_core::export::{self, ExportKind};
 use notate_core::library::{self, RecordingSummary};
+use notate_core::notes::{self, Note};
+use notate_core::search::{self, Hit, RecordingHits};
+use notate_core::silence;
 use notate_core::session::{Event, EventSink, RecordingSession, SessionConfig};
 use notate_core::settings::Settings;
-use notate_core::transcript::RecordingMeta;
+use notate_core::transcript::{RecordingMeta, Speaker};
 use notate_core::vad::VadConfig;
 use serde::Serialize;
 use serde_json::json;
@@ -40,6 +44,8 @@ pub struct AppState {
     active: Mutex<Option<Active>>,
     /// 保存・作り直しの最中の録音（id → 状態）
     busy: Mutex<HashMap<String, String>>,
+    /// meta.json の読み→書きが重ならないようにする（編集・★・題名）
+    edit_lock: Mutex<()>,
     shortcuts: Mutex<(Option<Shortcut>, Option<Shortcut>)>,
     toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
 }
@@ -47,6 +53,16 @@ pub struct AppState {
 impl AppState {
     fn root(&self) -> PathBuf {
         self.settings.lock().unwrap().root(&self.default_root)
+    }
+
+    /// 本文（meta.json）を書き換えてよい録音か。録音中・保存中・作り直し中は不可
+    /// （終わるときに本文を丸ごと書き込むので、途中で直すと消える）。
+    fn ensure_editable(&self, id: &str, what: &str) -> Result<(), String> {
+        let recording = self.active.lock().unwrap().as_ref().map(|a| a.info.id == id).unwrap_or(false);
+        if recording || self.busy.lock().unwrap().contains_key(id) {
+            return Err(format!("録音中・保存中・作り直しの最中は{what}を変えられません。終わってからお試しください"));
+        }
+        Ok(())
     }
 }
 
@@ -278,6 +294,9 @@ struct RecordingView {
     meta: RecordingMeta,
     dir: String,
     mix_path: String,
+    notes: Vec<Note>,
+    /// 無音を飛ばす再生で飛ばす区間（ミリ秒）
+    silence: Vec<[u64; 2]>,
 }
 
 #[tauri::command]
@@ -285,16 +304,103 @@ fn get_recording(app: AppHandle, id: String) -> Result<RecordingView, String> {
     let root = app.state::<AppState>().root();
     let dir = library::recording_dir(&root, &id).map_err(|e| e.to_string())?;
     let meta = library::load_meta(&dir).map_err(|e| format!("{e:#}"))?;
-    Ok(RecordingView { meta, mix_path: dir.join("mix.wav").display().to_string(), dir: dir.display().to_string() })
+    let notes = notes::load_notes(&dir).map_err(|e| format!("{e:#}"))?;
+    let silence = silence::silence_ranges(&meta.lines, meta.duration_ms);
+    Ok(RecordingView { meta, mix_path: dir.join("mix.wav").display().to_string(), dir: dir.display().to_string(), notes, silence })
 }
 
 #[tauri::command]
 fn set_star(app: AppHandle, id: String, index: usize, star: bool) -> Result<RecordingMeta, String> {
     let st = app.state::<AppState>();
-    if st.busy.lock().unwrap().contains_key(&id) {
-        return Err("保存か作り直しの最中は★を変えられません。終わってからお試しください".into());
-    }
+    let _g = st.edit_lock.lock().unwrap();
+    st.ensure_editable(&id, "★")?;
     library::set_line_star(&st.root(), &id, index, star).map_err(|e| format!("{e:#}"))
+}
+
+/// 行の文字（と話者）を直す。時刻・★は保つ
+#[tauri::command]
+fn update_line(app: AppHandle, id: String, index: usize, text: String, speaker: Speaker) -> Result<RecordingMeta, String> {
+    let st = app.state::<AppState>();
+    let _g = st.edit_lock.lock().unwrap();
+    st.ensure_editable(&id, "本文")?;
+    library::update_line(&st.root(), &id, index, &text, speaker).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn set_title(app: AppHandle, id: String, title: String) -> Result<RecordingMeta, String> {
+    let st = app.state::<AppState>();
+    let _g = st.edit_lock.lock().unwrap();
+    st.ensure_editable(&id, "題名")?;
+    library::set_title(&st.root(), &id, &title).map_err(|e| format!("{e:#}"))
+}
+
+/// メモは本文と別のファイル（notes.md）なので、録音中でも書ける
+#[tauri::command]
+fn get_notes(app: AppHandle, id: String) -> Result<Vec<Note>, String> {
+    let dir = library::recording_dir(&app.state::<AppState>().root(), &id).map_err(|e| e.to_string())?;
+    notes::load_notes(&dir).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command]
+fn save_notes(app: AppHandle, id: String, notes: Vec<Note>) -> Result<Vec<Note>, String> {
+    let dir = library::recording_dir(&app.state::<AppState>().root(), &id).map_err(|e| e.to_string())?;
+    if !dir.is_dir() {
+        return Err("録音のフォルダが見つかりません".into());
+    }
+    notes::save_notes(&dir, &notes).map_err(|e| format!("{e:#}"))
+}
+
+/// 全録音から探す
+#[tauri::command]
+fn search_all(app: AppHandle, query: String) -> Vec<RecordingHits> {
+    search::search_all(&app.state::<AppState>().root(), &query, 30, 100)
+}
+
+/// 1 つの録音の中を探す（行は全文を返す）
+#[tauri::command]
+fn search_in(app: AppHandle, id: String, query: String) -> Result<Vec<Hit>, String> {
+    let dir = library::recording_dir(&app.state::<AppState>().root(), &id).map_err(|e| e.to_string())?;
+    let meta = library::load_meta(&dir).map_err(|e| format!("{e:#}"))?;
+    let notes = notes::load_notes(&dir).unwrap_or_default();
+    Ok(search::search_meta(&meta, &notes, &query, None, 1000).0)
+}
+
+/// 書き出す。保存先はファイル選択ダイアログ。取り消したら None、書けたらそのパス。
+#[tauri::command]
+async fn export_recording(app: AppHandle, id: String, kind: String) -> Result<Option<String>, String> {
+    let kind = ExportKind::parse(&kind).ok_or("書き出しの形式が正しくありません")?;
+    let st = app.state::<AppState>();
+    if st.busy.lock().unwrap().contains_key(&id) {
+        return Err("保存か作り直しの最中は書き出せません。終わってからお試しください".into());
+    }
+    let dir = library::recording_dir(&st.root(), &id).map_err(|e| e.to_string())?;
+    let meta = library::load_meta(&dir).map_err(|e| format!("{e:#}"))?;
+    let notes = notes::load_notes(&dir).unwrap_or_default();
+    let text = export::render(kind, &meta, &notes);
+    let name = format!("{}.{}", export::safe_file_name(&meta.display_title()), kind.ext());
+    let Some(path) = app.dialog().file().set_file_name(name).add_filter(kind.label(), &[kind.ext()]).blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    // Windows のメモ帳などでも文字化けしないよう BOM 付きの UTF-8 にする（SRT は BOM なし）
+    let mut bytes = Vec::new();
+    if kind != ExportKind::Srt {
+        bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    }
+    bytes.extend_from_slice(text.as_bytes());
+    std::fs::write(&path, bytes).map_err(|e| format!("{} に書けません: {e}", path.display()))?;
+    Ok(Some(path.display().to_string()))
+}
+
+/// 再生の設定（無音を飛ばす・速さ）を覚える
+#[tauri::command]
+fn set_playback_prefs(app: AppHandle, skip_silence: bool, rate: f32) -> Result<Settings, String> {
+    let st = app.state::<AppState>();
+    let mut s = st.settings.lock().unwrap();
+    s.skip_silence = skip_silence;
+    s.playback_rate = Settings::clamp_rate(rate);
+    s.save(&st.settings_path).map_err(|e| format!("{e:#}"))?;
+    Ok(s.clone())
 }
 
 #[tauri::command]
@@ -398,6 +504,7 @@ pub fn run() {
                 default_root,
                 active: Mutex::new(None),
                 busy: Mutex::new(HashMap::new()),
+                edit_lock: Mutex::new(()),
                 shortcuts: Mutex::new((None, None)),
                 toggle_item: Mutex::new(None),
             });
@@ -450,6 +557,14 @@ pub fn run() {
             list_recordings,
             get_recording,
             set_star,
+            update_line,
+            set_title,
+            get_notes,
+            save_notes,
+            search_all,
+            search_in,
+            export_recording,
+            set_playback_prefs,
             start_recording,
             stop_recording,
             mark_star,

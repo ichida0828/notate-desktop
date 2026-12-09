@@ -35,12 +35,22 @@ pub struct Line {
     pub text: String,
     #[serde(default)]
     pub star: bool,
+    /// 本人が直した行（作り直しで消えるので、作り直す前に確認が要る）
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub edited: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// 保存する録音 1 件のメタ情報（meta.json）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecordingMeta {
     pub version: u32,
+    /// 題名。空なら開始日時を題名として扱う
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
     /// フォルダ名（`YYYY-MM-DD_HHMM`）
     pub id: String,
     /// 開始日時（ローカル時刻、`YYYY-MM-DD HH:MM:SS`）
@@ -61,6 +71,36 @@ impl RecordingMeta {
     pub fn star_count(&self) -> usize {
         let marked = self.lines.iter().filter(|l| l.star).count();
         marked.max(self.stars_ms.len())
+    }
+
+    /// 本人が直した行の数
+    pub fn edited_count(&self) -> usize {
+        self.lines.iter().filter(|l| l.edited).count()
+    }
+
+    /// 開始日時の短い形（`YYYY-MM-DD HH:MM`）
+    pub fn started_short(&self) -> &str {
+        self.started_at.get(..16).unwrap_or(&self.started_at)
+    }
+
+    /// 見出し・一覧に出す題名。付けていなければ日時。
+    pub fn display_title(&self) -> String {
+        let t = self.title.trim();
+        if t.is_empty() {
+            self.started_short().to_string()
+        } else {
+            t.to_string()
+        }
+    }
+
+    /// transcript.md の見出し。題名が無ければ「日時 の録音」。
+    pub fn heading(&self) -> String {
+        let t = self.title.trim();
+        if t.is_empty() {
+            format!("{} の録音", self.started_short())
+        } else {
+            t.to_string()
+        }
     }
 }
 
@@ -121,7 +161,7 @@ mod tests {
     use super::*;
 
     fn line(start: u64, end: u64, sp: Speaker, text: &str) -> Line {
-        Line { start_ms: start, end_ms: end, speaker: sp, text: text.into(), star: false }
+        Line { start_ms: start, end_ms: end, speaker: sp, text: text.into(), star: false, edited: false }
     }
 
     #[test]
@@ -182,6 +222,7 @@ mod tests {
     fn メタは往復できる() {
         let meta = RecordingMeta {
             version: 1,
+            title: String::new(),
             id: "2026-12-09_1930".into(),
             started_at: "2026-12-09 19:30:00".into(),
             duration_ms: 1234,
