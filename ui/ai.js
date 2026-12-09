@@ -1,7 +1,7 @@
 // AI まわりの画面（要約・質問・用語集・相手の話者の区別・2B での作り直し・話者の区別のモデルの取得）。
 // app.js の部品（$・S・invoke・listen・toast・jumpToLine など）を使う。起動処理は末尾。
 
-const KIND_LABEL = { summary: '要約', ask: '質問', glossary: '用語集', diarize: '話者の区別', rebuild: '作り直し' };
+const KIND_LABEL = { summary: '要約', ask: '質問', glossary: '用語集', diarize: '話者の区別', rebuild: '作り直し', folder_ask: 'フォルダへの質問', folder_summary: 'フォルダのまとめ' };
 const KIND_TAB = { summary: 'summary', ask: 'ask', glossary: 'glossary' };
 
 // AI を動かせない理由（動かせるなら空）
@@ -71,7 +71,8 @@ function appendPieces(el, pieces, strip) {
         b.textContent = t;
         b.title = `${fmtTs(p.ms)} の行へ飛びます（本文で確かめられます）`;
         b.addEventListener('click', () => {
-          jumpToLine(p.line, { seek: true });
+          if (p.rec) openRef(p.rec, p.line); // フォルダの質問・まとめの根拠: 別の録音へ（folder.js）
+          else jumpToLine(p.line, { seek: true });
         });
         el.appendChild(b);
       } else {

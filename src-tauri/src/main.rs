@@ -3,6 +3,7 @@
 
 mod ai;
 mod app;
+mod folders;
 
 fn main() {
     app::run();

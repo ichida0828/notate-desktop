@@ -42,6 +42,8 @@ pub type CaptureFn = Arc<dyn Fn(Speaker, Instant, Arc<AtomicBool>, Sender<TrackM
 
 pub struct SessionConfig {
     pub root: PathBuf,
+    /// 録音を入れるフォルダ（保存先ルートからの相対パス。空ならルート直下）
+    pub folder: String,
     pub nano_model: String,
     pub big_model: String,
     pub live_threads: u32,
@@ -70,7 +72,7 @@ pub struct RecordingSession {
 impl RecordingSession {
     pub fn start(cfg: SessionConfig) -> Result<RecordingSession> {
         let now = chrono::Local::now().naive_local();
-        let (id, dir) = library::create_recording_dir(&cfg.root, now)?;
+        let (id, dir) = library::create_recording_dir_in(&cfg.root, &cfg.folder, now)?;
         let started_at = now.format("%Y-%m-%d %H:%M:%S").to_string();
         let cfg = Arc::new(cfg);
         let stop = Arc::new(AtomicBool::new(false));
@@ -401,6 +403,7 @@ mod tests {
     fn cfg(root: &Path, sink: Arc<Collect>, fail_big: bool) -> SessionConfig {
         SessionConfig {
             root: root.to_path_buf(),
+            folder: String::new(),
             nano_model: "nano".into(),
             big_model: "big".into(),
             live_threads: 1,

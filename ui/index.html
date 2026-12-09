@@ -21,7 +21,17 @@
       <kbd id="rec-key"></kbd>
     </button>
     <div class="search">
-      <input id="q" type="search" placeholder="全録音から探す（本文・メモ・題名）" spellcheck="false" autocomplete="off" aria-label="全録音から探す">
+      <input id="q" type="search" placeholder="全録音から探す（本文・メモ・題名）" spellcheck="false" autocomplete="off" aria-label="開いているフォルダから探す">
+    </div>
+    <div class="folders">
+      <div class="folders-head">
+        <span class="folders-title">フォルダ</span>
+        <div class="grow"></div>
+        <button id="fl-new" class="mini-btn" title="今開いているフォルダの下に、新しいフォルダを作ります">新規</button>
+        <button id="fl-rename" class="mini-btn" title="今開いているフォルダの名前を変えます">名前変更</button>
+        <button id="fl-del" class="mini-btn" title="今開いているフォルダを消します（中が空のときだけ）">削除</button>
+      </div>
+      <div id="folder-tree" class="folder-tree" role="tree" aria-label="フォルダ"></div>
     </div>
     <div id="list" class="list" role="listbox" aria-label="録音の一覧"></div>
     <div id="results" class="list results" aria-label="検索結果" hidden></div>
@@ -58,6 +68,10 @@
               <button data-kind="txt">テキスト（.txt）</button>
               <button data-kind="srt">字幕（.srt）</button>
             </div>
+          </div>
+          <div class="menu-wrap">
+            <button id="btn-move" aria-haspopup="true" title="この録音を別のフォルダへ移します（左の一覧からフォルダへドラッグしても移せます）">フォルダへ移動 ▾</button>
+            <div id="move-menu" class="menu menu-folders" hidden></div>
           </div>
           <button id="btn-rebuild" title="大きいモデル（2B）で、この録音の文字起こしを作り直します">2B で作り直す</button>
           <button id="btn-open-folder" title="この録音のフォルダを開く">フォルダを開く</button>
@@ -146,6 +160,51 @@
         </div>
       </footer>
     </section>
+
+    <section id="folder-view" class="detail" hidden>
+      <header class="detail-head">
+        <div class="titles">
+          <h1 id="fv-title"></h1>
+          <div id="fv-sub" class="sub"></div>
+        </div>
+        <div class="actions">
+          <button id="fv-open" title="このフォルダをエクスプローラーで開く">フォルダを開く</button>
+        </div>
+      </header>
+      <div class="fv-body">
+        <div class="tabs" role="tablist" aria-label="フォルダ全体への質問とまとめ">
+          <button role="tab" data-ftab="ask" class="on">質問</button>
+          <button role="tab" data-ftab="summary">まとめ</button>
+        </div>
+        <div id="fv-pane-ask" class="pane">
+          <div class="notes-head">
+            <h2>このフォルダ全体への質問</h2>
+            <div class="grow"></div>
+            <button id="fv-ask-clear" title="このフォルダの会話を消します">会話を消す</button>
+          </div>
+          <div id="fv-ask-log" class="ai-body ask-log"></div>
+          <div id="fv-ask-status" class="ai-status" hidden></div>
+          <div class="ask-form">
+            <textarea id="fv-ask-input" rows="2" placeholder="フォルダの全録音について質問する（Enter で送信、Shift+Enter で改行）" spellcheck="false"></textarea>
+            <div class="ask-btns">
+              <button id="fv-ask" class="primary">送る</button>
+              <button id="fv-ask-cancel" class="cancel" hidden>中止</button>
+            </div>
+          </div>
+          <div class="ai-note">質問に関係しそうな段落を、語の一致で選んで AI に渡します。全体の流れのような質問は「まとめ」のほうが向いています。答えの根拠（録音名と時刻）を押すと、その録音のその行へ飛びます。</div>
+        </div>
+        <div id="fv-pane-summary" class="pane" hidden>
+          <div class="notes-head">
+            <h2>フォルダのまとめ</h2>
+            <div class="grow"></div>
+            <button id="fv-sum" class="primary">まとめを作る</button>
+            <button id="fv-sum-cancel" class="cancel" hidden>中止</button>
+          </div>
+          <div id="fv-sum-status" class="ai-status" hidden></div>
+          <div id="fv-sum-body" class="ai-body md"></div>
+        </div>
+      </div>
+    </section>
   </main>
 </div>
 
@@ -213,8 +272,34 @@
   </form>
 </dialog>
 
+<dialog id="dlg-name" class="dlg dlg-small">
+  <form method="dialog" id="name-form">
+    <h2 id="name-title"></h2>
+    <label><span id="name-label"></span>
+      <input id="name-input" type="text" maxlength="60" spellcheck="false" autocomplete="off">
+    </label>
+    <div class="dlg-actions">
+      <button type="button" id="name-cancel">キャンセル</button>
+      <button type="submit" id="name-ok" class="primary">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-sum" class="dlg dlg-small">
+  <form method="dialog" id="sum-form">
+    <h2>録音ごとの要約が足りません</h2>
+    <p id="sum-text" class="confirm-text"></p>
+    <div class="dlg-actions">
+      <button type="button" id="sum-cancel">キャンセル</button>
+      <button type="button" id="sum-skip">ある分だけでまとめる</button>
+      <button type="button" id="sum-make" class="primary">先に要約を作る</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
+<script src="folder.js"></script>
 <script src="ai.js"></script>
 </body>
 </html>

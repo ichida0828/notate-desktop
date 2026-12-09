@@ -7,6 +7,8 @@ pub mod capture;
 pub mod diarize;
 pub mod download;
 pub mod export;
+pub mod folders;
+pub mod index;
 pub mod library;
 pub mod llm;
 pub mod notes;

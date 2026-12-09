@@ -5,6 +5,7 @@
 //! 質問と会話の保存（`ask`）、用語集（`glossary`）、根拠の時刻の解析（`refs`）。
 
 pub mod ask;
+pub mod folder;
 pub mod glossary;
 pub mod prompts;
 pub mod refs;
