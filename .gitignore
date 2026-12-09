@@ -1,0 +1,16 @@
+# ビルド出力
+target/
+dist/
+node_modules/
+src-tauri/target/
+# モデル・録音・秘密情報
+*.gguf
+*.wav
+*.mp3
+*.mp4
+.env
+*.pfx
+*.key
+# エディター
+.idea/
+.vscode/
