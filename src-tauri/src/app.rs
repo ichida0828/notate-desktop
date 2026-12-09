@@ -13,7 +13,7 @@ use notate_core::transcript::{RecordingMeta, Speaker};
 use notate_core::vad::VadConfig;
 use serde::Serialize;
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
@@ -33,7 +33,7 @@ pub(crate) struct RecordingInfo {
 }
 
 pub(crate) struct Active {
-    session: RecordingSession,
+    pub(crate) session: RecordingSession,
     pub(crate) info: RecordingInfo,
 }
 
@@ -46,7 +46,14 @@ pub struct AppState {
     pub(crate) busy: Mutex<HashMap<String, String>>,
     /// meta.json の読み→書きが重ならないようにする（編集・★・題名）
     pub(crate) edit_lock: Mutex<()>,
-    shortcuts: Mutex<(Option<Shortcut>, Option<Shortcut>)>,
+    /// 登録したショートカット（録音の開始・停止／★／スクショ）
+    shortcuts: Mutex<[Option<Shortcut>; 3]>,
+    /// 添付（attachments.json）の読み→書きが重ならないようにする
+    pub(crate) attach_lock: Mutex<()>,
+    /// 文字を取り出している最中の添付（`録音id/添付id`）
+    pub(crate) attach_busy: Mutex<HashSet<String>>,
+    /// スクショの範囲を選んでいる最中の状態
+    pub(crate) snip: Mutex<Option<crate::attach::SnipState>>,
     toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     /// 動いている重い AI の処理（同時に 1 つだけ）
     pub(crate) heavy: Mutex<Option<crate::ai::HeavyJob>>,
@@ -136,7 +143,7 @@ fn update_tray(app: &AppHandle, recording: bool) {
     }
 }
 
-fn show_main(app: &AppHandle) {
+pub(crate) fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
@@ -145,7 +152,7 @@ fn show_main(app: &AppHandle) {
 }
 
 /// 録音中の小窓を右下に出す
-fn show_mini(app: &AppHandle) {
+pub(crate) fn show_mini(app: &AppHandle) {
     let Some(w) = app.get_webview_window("mini") else { return };
     if let (Ok(Some(mon)), Ok(size)) = (w.primary_monitor(), w.outer_size()) {
         let scale = mon.scale_factor();
@@ -241,6 +248,19 @@ fn do_star(app: &AppHandle) -> Option<usize> {
     Some(count)
 }
 
+/// スクショのショートカット。録音中ならそのまま範囲選びを始める（録音に紐付く）。
+/// 録音していなければ、開いている録音と再生位置を知っている画面側に頼む。
+fn do_snip_hotkey(app: &AppHandle) {
+    let recording = app.state::<AppState>().active.lock().unwrap().is_some();
+    if recording {
+        if let Err(e) = tauri::async_runtime::block_on(crate::attach::start_snip(app.clone(), None, None, false)) {
+            let _ = app.emit("warning", e);
+        }
+    } else {
+        let _ = app.emit("screenshot-request", ());
+    }
+}
+
 /// 設定どおりにショートカットを登録し直す。失敗した分は messages に入れて返す。
 fn register_shortcuts(app: &AppHandle) -> Vec<String> {
     let st = app.state::<AppState>();
@@ -248,8 +268,8 @@ fn register_shortcuts(app: &AppHandle) -> Vec<String> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
     let mut msgs = Vec::new();
-    let mut parsed: [Option<Shortcut>; 2] = [None, None];
-    for (i, (name, text)) in [("録音の開始・停止", &s.shortcut_record), ("★", &s.shortcut_star)].into_iter().enumerate() {
+    let mut parsed: [Option<Shortcut>; 3] = [None, None, None];
+    for (i, (name, text)) in [("録音の開始・停止", &s.shortcut_record), ("★", &s.shortcut_star), ("スクショ", &s.shortcut_shot)].into_iter().enumerate() {
         match Shortcut::from_str(text) {
             Ok(sc) => match gs.register(sc) {
                 Ok(()) => parsed[i] = Some(sc),
@@ -258,7 +278,7 @@ fn register_shortcuts(app: &AppHandle) -> Vec<String> {
             Err(e) => msgs.push(format!("{name}のショートカット「{text}」の書き方が正しくありません: {e}")),
         }
     }
-    *st.shortcuts.lock().unwrap() = (parsed[0], parsed[1]);
+    *st.shortcuts.lock().unwrap() = parsed;
     msgs
 }
 
@@ -487,7 +507,7 @@ pub fn run() {
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
-                    let (rec, star) = *app.state::<AppState>().shortcuts.lock().unwrap();
+                    let [rec, star, shot] = *app.state::<AppState>().shortcuts.lock().unwrap();
                     let app = app.clone();
                     if Some(*shortcut) == rec {
                         std::thread::spawn(move || do_toggle(&app));
@@ -495,6 +515,8 @@ pub fn run() {
                         std::thread::spawn(move || {
                             do_star(&app);
                         });
+                    } else if Some(*shortcut) == shot {
+                        std::thread::spawn(move || do_snip_hotkey(&app));
                     }
                 })
                 .build(),
@@ -519,7 +541,10 @@ pub fn run() {
                 active: Mutex::new(None),
                 busy: Mutex::new(HashMap::new()),
                 edit_lock: Mutex::new(()),
-                shortcuts: Mutex::new((None, None)),
+                shortcuts: Mutex::new([None, None, None]),
+                attach_lock: Mutex::new(()),
+                attach_busy: Mutex::new(HashSet::new()),
+                snip: Mutex::new(None),
                 toggle_item: Mutex::new(None),
                 heavy: Mutex::new(None),
                 diar_dir: handle.path().app_data_dir()?.join("diar"),
@@ -605,6 +630,17 @@ pub fn run() {
             crate::ai::download_diar_models,
             crate::ai::cancel_download,
             crate::ai::start_rebuild,
+            crate::attach::get_attachments,
+            crate::attach::pick_attach_files,
+            crate::attach::attach_paths,
+            crate::attach::set_attach_ai,
+            crate::attach::set_attach_ms,
+            crate::attach::remove_attach,
+            crate::attach::open_attach,
+            crate::attach::start_snip,
+            crate::attach::snip_image,
+            crate::attach::snip_finish,
+            crate::attach::import_media,
         ])
         .run(tauri::generate_context!())
         .expect("Notate を起動できませんでした");

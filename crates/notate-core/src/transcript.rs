@@ -201,18 +201,34 @@ pub fn assign_stars(lines: &mut [Line], stars_ms: &[u64]) {
 
 /// transcript.md を組み立てる。各行は `[mm:ss] 自分: 本文`、★の行は末尾に ` ★`。
 pub fn build_transcript_md(title: &str, lines: &[Line], label: &dyn Fn(&Line) -> String) -> String {
+    build_transcript_md_with(title, lines, label, &[])
+}
+
+/// 添付（スクショ・時刻に差し込んだファイル）を、話された順の該当位置に差し込む版。
+/// スクショは画像のリンク（と、読めた文字）、ファイルはリンクになる。時刻のないファイルは末尾に一覧で付ける。
+pub fn build_transcript_md_with(title: &str, lines: &[Line], label: &dyn Fn(&Line) -> String, attachments: &[crate::attach::Attachment]) -> String {
+    let shown: Vec<Line> = lines.iter().filter(|l| !l.text.trim().is_empty()).cloned().collect();
+    let inserts = crate::attach::transcript_inserts(attachments);
+    let times: Vec<u64> = inserts.iter().map(|(ms, _)| *ms).collect();
+    let pos = crate::attach::insert_positions(&shown, &times);
     let mut out = format!("# {title}\n\n");
-    for l in lines {
-        let text = l.text.trim();
-        if text.is_empty() {
-            continue;
+    let put_inserts = |out: &mut String, at: usize| {
+        for (k, p) in pos.iter().enumerate() {
+            if *p == at {
+                out.push_str(&format!("\n{}\n\n", inserts[k].1));
+            }
         }
-        out.push_str(&format!("[{}] {}: {}", format_timestamp(l.start_ms), label(l), text));
+    };
+    for (i, l) in shown.iter().enumerate() {
+        put_inserts(&mut out, i);
+        out.push_str(&format!("[{}] {}: {}", format_timestamp(l.start_ms), label(l), l.text.trim()));
         if l.star {
             out.push_str(" ★");
         }
         out.push('\n');
     }
+    put_inserts(&mut out, shown.len());
+    out.push_str(&crate::attach::transcript_file_list(attachments));
     out
 }
 
@@ -237,6 +253,25 @@ mod tests {
         lines[1].star = true;
         let md = build_transcript_md("2026-12-09 19:30", &lines, &|l: &Line| l.speaker.label().to_string());
         assert_eq!(md, "# 2026-12-09 19:30\n\n[00:01] 自分: こんにちは。\n[01:02] 相手: はい、聞こえます。 ★\n");
+    }
+
+    #[test]
+    fn 添付は話された順の位置に差し込まれる() {
+        use crate::attach::{Attachment, Kind};
+        let lines = vec![line(1_000, 3_000, Speaker::Me, "一つ目"), line(10_000, 12_000, Speaker::Other, "二つ目"), line(20_000, 22_000, Speaker::Me, "三つ目")];
+        let a = |kind, name: &str, path: &str, ms| Attachment { id: "a1".into(), kind, name: name.into(), path: path.into(), ms, read_ai: false, desc: String::new(), text_file: None, note: String::new() };
+        let items = vec![
+            a(Kind::Shot, "スクショ 00:12", "images/shot-001.png", Some(12_000)),
+            a(Kind::Shot, "スクショ 00:00", "images/shot-002.png", Some(0)),
+            a(Kind::File, "末尾.pdf", "C:\\x\\末尾.pdf", Some(99_000)),
+            a(Kind::File, "印なし.pdf", "C:\\x\\印なし.pdf", None),
+        ];
+        let label = |l: &Line| l.speaker.label().to_string();
+        let md = build_transcript_md_with("題", &lines, &label, &items);
+        let expect = "# 題\n\n\n![スクショ 00:00](images/shot-002.png)\n\n[00:01] 自分: 一つ目\n[00:10] 相手: 二つ目\n\n![スクショ 00:12](images/shot-001.png)\n\n[00:20] 自分: 三つ目\n\n📎 [末尾.pdf](<C:/x/末尾.pdf>)\n\n\n## 添付ファイル\n\n- [印なし.pdf](<C:/x/印なし.pdf>)\n";
+        assert_eq!(md, expect);
+        // 添付なしは従来と同じ
+        assert_eq!(build_transcript_md("題", &lines, &label), build_transcript_md_with("題", &lines, &label, &[]));
     }
 
     #[test]

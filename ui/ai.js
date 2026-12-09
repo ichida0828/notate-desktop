@@ -1,7 +1,7 @@
 // AI まわりの画面（要約・質問・用語集・相手の話者の区別・2B での作り直し・話者の区別のモデルの取得）。
 // app.js の部品（$・S・invoke・listen・toast・jumpToLine など）を使う。起動処理は末尾。
 
-const KIND_LABEL = { summary: '要約', ask: '質問', glossary: '用語集', diarize: '話者の区別', rebuild: '作り直し' };
+const KIND_LABEL = { summary: '要約', ask: '質問', glossary: '用語集', diarize: '話者の区別', rebuild: '作り直し', import: '取り込み' };
 const KIND_TAB = { summary: 'summary', ask: 'ask', glossary: 'glossary' };
 
 // AI を動かせない理由（動かせるなら空）
@@ -124,7 +124,7 @@ const plainLines = (text) => text.split('\n').map((l) => [{ text: l, ms: null, l
 function setTab(tab) {
   S.tab = tab;
   for (const b of document.querySelectorAll('.tabs button')) b.classList.toggle('on', b.dataset.tab === tab);
-  for (const t of ['notes', 'summary', 'ask', 'glossary']) $('pane-' + t).hidden = t !== tab;
+  for (const t of ['notes', 'summary', 'ask', 'glossary', 'attach']) $('pane-' + t).hidden = t !== tab;
   renderAi();
 }
 for (const b of document.querySelectorAll('.tabs button')) b.addEventListener('click', () => setTab(b.dataset.tab));
@@ -320,7 +320,8 @@ listen('ai-progress', (ev) => {
     S.run.status = status;
     if (percent !== null && percent !== undefined) S.run.percent = percent;
   }
-  if (S.selected === id) {
+  if (kind === 'import') renderImportBox();
+  else if (S.selected === id) {
     renderAi();
     if (kind === 'diarize') renderBanner();
   }
@@ -334,6 +335,17 @@ listen('ai-stream', (ev) => {
 listen('ai-done', async (ev) => {
   const { id, kind, ok, cancelled, error, data } = ev.payload;
   S.run = null;
+  if (kind === 'import') {
+    renderImportBox();
+    if (cancelled) toast('取り込みを中止しました', true);
+    else if (!ok) toast(error || '取り込みに失敗しました');
+    else {
+      toast(`取り込みました（${data.lines} 行）。題名は「${data.title}」です`, true);
+      await refreshList();
+      await select(data.id);
+    }
+    return;
+  }
   if (kind === 'ask' && !ok && S.pendingQ && S.pendingQ.id === id && !$('ask-input').value) $('ask-input').value = S.pendingQ.text;
   if (kind === 'ask') S.pendingQ = null;
   if (cancelled) toast(`${KIND_LABEL[kind] || '処理'}を中止しました`, true);
@@ -580,3 +592,29 @@ listen('diar-download', async (ev) => {
   if (S.recording) await select(S.recording.id);
   else renderDetail();
 })();
+
+// ---------------------------------------------------------------- 動画・音声の取り込み
+function renderImportBox() {
+  const run = S.run && S.run.kind === 'import' ? S.run : null;
+  $('import-box').hidden = !run;
+  $('btn-import').disabled = !!run;
+  if (!run) return;
+  $('import-text').textContent = run.status || '取り込んでいます…';
+  $('import-fill').style.width = (run.percent || 0) + '%';
+}
+$('btn-import').addEventListener('click', async () => {
+  const why = S.recording ? '録音中は取り込めません' : S.run ? '別の処理が動いています' : Object.keys(S.busy).length ? '録音の保存・作り直しの最中は取り込めません' : '';
+  if (why) return toast(why);
+  try {
+    const id = await invoke('import_media');
+    if (id) {
+      S.run = { id, kind: 'import', status: '準備しています…', percent: 0, stream: '' };
+      renderImportBox();
+    }
+  } catch (e) {
+    toast(String(e));
+  }
+});
+$('btn-import-cancel').addEventListener('click', () => {
+  if (S.run && S.run.kind === 'import') invoke('cancel_ai').catch((e) => toast(String(e)));
+});

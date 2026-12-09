@@ -3,6 +3,7 @@
 
 mod ai;
 mod app;
+mod attach;
 
 fn main() {
     app::run();

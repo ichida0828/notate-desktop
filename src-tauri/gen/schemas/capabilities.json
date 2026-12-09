@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Notate の画面が使う権限","local":true,"windows":["main","mini"],"permissions":["core:default"]}}
+{"default":{"identifier":"default","description":"Notate の画面が使う権限","local":true,"windows":["main","mini","snip"],"permissions":["core:default"]}}

@@ -20,6 +20,11 @@ name = "ai-check"
 path = "src/bin/ai-check.rs"
 test = false
 
+[[bin]]
+name = "import-check"
+path = "src/bin/import-check.rs"
+test = false
+
 [dependencies]
 notate-core = { path = "../notate-core" }
 anyhow = "1"

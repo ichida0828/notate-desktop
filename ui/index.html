@@ -20,6 +20,11 @@
       <span id="rec-label">録音を開始</span>
       <kbd id="rec-key"></kbd>
     </button>
+    <button id="btn-import" class="tool-btn" title="動画（mp4・mov・wmv など）や音声（mp3・m4a・wav など）を選んで、新しい録音として 2B で文字起こしします">動画・音声を取り込む</button>
+    <div id="import-box" class="import-box" hidden>
+      <div class="banner-row"><span id="import-text"></span><button id="btn-import-cancel" class="cancel">中止</button></div>
+      <div class="bar" id="import-bar"><div id="import-fill"></div></div>
+    </div>
     <div class="search">
       <input id="q" type="search" placeholder="全録音から探す（本文・メモ・題名）" spellcheck="false" autocomplete="off" aria-label="全録音から探す">
     </div>
@@ -50,6 +55,7 @@
           <div id="d-sub" class="sub"></div>
         </div>
         <div class="actions">
+          <button id="btn-shot" title="画面の範囲を囲んで撮ります。撮った時刻（録音中は経過時間、再生中は再生位置）の本文に差し込まれます">スクショ</button>
           <button id="btn-find" title="この録音の中で探す（Ctrl+F）">この録音の中で探す</button>
           <div class="menu-wrap">
             <button id="btn-export" aria-haspopup="true">書き出し ▾</button>
@@ -86,6 +92,7 @@
             <button role="tab" data-tab="summary">要約</button>
             <button role="tab" data-tab="ask">質問</button>
             <button role="tab" data-tab="glossary">用語集</button>
+            <button role="tab" data-tab="attach">添付</button>
           </div>
           <div id="pane-notes" class="pane">
             <div class="notes-head">
@@ -131,6 +138,15 @@
             <div id="glossary-status" class="ai-status" hidden></div>
             <div id="glossary-body" class="ai-body"></div>
           </div>
+          <div id="pane-attach" class="pane" hidden>
+            <div class="notes-head">
+              <h2>添付</h2>
+              <div class="grow"></div>
+              <button id="btn-attach-add" class="primary">ファイルを添える</button>
+            </div>
+            <div class="ai-note">PC 内のファイルを、ここへドラッグ＆ドロップするか「ファイルを添える」で足せます。ファイルは複製せずリンクで持ち、元のファイルは変えません。「AI に読ませる」にすると文字を取り出し、要約・質問の材料にします（PDF・Word・PowerPoint・テキスト・Markdown・画像）。</div>
+            <div id="attach-list" class="attach-list"></div>
+          </div>
         </aside>
       </div>
       <footer id="player" class="player">
@@ -166,6 +182,9 @@
     </label>
     <label>★のキー
       <input id="s-key-star" type="text" readonly>
+    </label>
+    <label>スクショのキー
+      <input id="s-key-shot" type="text" readonly>
     </label>
     <label>その場の文字起こしのモデル（Nano）
       <input id="s-nano" type="text" spellcheck="false">
@@ -213,6 +232,14 @@
   </form>
 </dialog>
 
+<dialog id="dlg-image" class="dlg dlg-image">
+  <div class="image-wrap">
+    <img id="dlg-image-img" alt="スクショの拡大">
+    <div class="image-cap"><span id="dlg-image-cap"></span><button type="button" id="dlg-image-close">閉じる</button></div>
+  </div>
+</dialog>
+
+<div id="drop-hint" class="drop-hint" hidden>ここにファイルを落とすと、この録音に添えます</div>
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
 <script src="ai.js"></script>

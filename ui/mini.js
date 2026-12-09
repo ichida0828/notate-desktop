@@ -81,3 +81,4 @@ listen('warning', (ev) => setStatus(String(ev.payload), true));
 invoke('get_state').then((st) => {
   if (st.recording) begin(st.recording);
 });
+$('btn-shot').addEventListener('click', () => invoke('start_snip', { id: null, ms: null, hideMain: false }).catch((e) => setStatus(String(e), true)));

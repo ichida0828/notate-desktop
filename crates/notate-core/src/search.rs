@@ -2,6 +2,7 @@
 //! 日本語なので形態素解析はせず、全角半角・ひらがなカタカナ・大文字小文字の違いだけ吸収する。
 //! 空白で区切った語は、すべて含む項目（本文の 1 行・メモ 1 件・題名）だけが当たる。
 
+use crate::attach::{self, Attachment};
 use crate::library;
 use crate::notes::{self, Note};
 use crate::transcript::{RecordingMeta, Speaker};
@@ -186,9 +187,9 @@ pub fn snippet(text: &str, ranges: &[(usize, usize)], max_chars: Option<usize>) 
 /// 当たり 1 件
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Hit {
-    /// `title`（題名）／`line`（本文の行）／`note`（メモ）
+    /// `title`（題名）／`line`（本文の行）／`note`（メモ）／`attach`（添付の名前と画像の文字）
     pub kind: String,
-    /// 行・メモの番号（題名は 0）
+    /// 行・メモ・添付の番号（題名は 0）
     pub index: usize,
     /// 飛び先の時刻（ミリ秒）。題名は 0
     pub ms: u64,
@@ -225,6 +226,18 @@ fn short(s: &str) -> String {
 
 /// 録音 1 件の中を探す。`snippet_len` が None なら行の全文を返す（録音の中を探す用）。
 pub fn search_meta(meta: &RecordingMeta, notes: &[Note], query: &str, snippet_len: Option<usize>, max_hits: usize) -> (Vec<Hit>, usize) {
+    search_meta_with(meta, notes, &[], query, snippet_len, max_hits)
+}
+
+/// 添付（名前と、画像の文字＝OCR で読めた説明）も探す版。
+pub fn search_meta_with(
+    meta: &RecordingMeta,
+    notes: &[Note],
+    attachments: &[Attachment],
+    query: &str,
+    snippet_len: Option<usize>,
+    max_hits: usize,
+) -> (Vec<Hit>, usize) {
     let words = parse_query(query);
     let mut hits = Vec::new();
     if words.is_empty() {
@@ -258,6 +271,13 @@ pub fn search_meta(meta: &RecordingMeta, notes: &[Note], query: &str, snippet_le
             hits.push(Hit { kind: "note".into(), index: i, ms: n.ms, speaker: None, star: false, text, ranges, prev: None, next: None });
         }
     }
+    for (i, a) in attachments.iter().enumerate() {
+        let hay = if a.desc.trim().is_empty() { a.name.clone() } else { format!("{} {}", a.name, a.desc.split_whitespace().collect::<Vec<_>>().join(" ")) };
+        if let Some(r) = match_ranges(&hay, &words) {
+            let (text, ranges) = snippet(&hay, &r, snippet_len);
+            hits.push(Hit { kind: "attach".into(), index: i, ms: a.ms.unwrap_or(0), speaker: None, star: false, text, ranges, prev: None, next: None });
+        }
+    }
     let total = hits.len();
     hits.truncate(max_hits);
     (hits, total)
@@ -273,7 +293,8 @@ pub fn search_all(root: &Path, query: &str, max_per_recording: usize, max_record
         let Ok(dir) = library::recording_dir(root, &s.id) else { continue };
         let Ok(meta) = library::load_meta(&dir) else { continue };
         let notes = notes::load_notes(&dir).unwrap_or_default();
-        let (hits, total) = search_meta(&meta, &notes, query, Some(90), max_per_recording);
+        let items = attach::load_or_empty(&dir);
+        let (hits, total) = search_meta_with(&meta, &notes, &items, query, Some(90), max_per_recording);
         if !hits.is_empty() {
             out.push(RecordingHits { id: s.id, title: meta.display_title(), started_at: meta.started_at.clone(), hits, total });
             if out.len() >= max_recordings {
@@ -414,5 +435,31 @@ mod tests {
         assert_eq!(res[1].title, "2026-12-08 10:00");
         assert!(search_all(&r, "  ", 10, 10).is_empty());
         let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn 添付の名前と画像の文字も探せる() {
+        use crate::attach::{Attachment, Kind};
+        let meta = RecordingMeta {
+            version: 1,
+            title: String::new(),
+            id: "x".into(),
+            started_at: "2026-12-09 10:00:00".into(),
+            duration_ms: 1000,
+            model: "2b".into(),
+            refine: "done".into(),
+            stars_ms: vec![],
+            other_names: vec![],
+            lines: vec![],
+        };
+        let a = |kind, name: &str, ms, desc: &str| Attachment { id: "a1".into(), kind, name: name.into(), path: "p".into(), ms, read_ai: false, desc: desc.into(), text_file: None, note: String::new() };
+        let items = vec![a(Kind::Shot, "スクショ 00:05", Some(5_000), "狩猟採集社会の食物分配"), a(Kind::File, "第3回レジュメ.pdf", None, "")];
+        let (hits, total) = search_meta_with(&meta, &[], &items, "採集社会", None, 10);
+        assert_eq!(total, 1);
+        assert_eq!((hits[0].kind.as_str(), hits[0].index, hits[0].ms), ("attach", 0, 5_000));
+        let (hits, _) = search_meta_with(&meta, &[], &items, "レジュメ", None, 10);
+        assert_eq!((hits[0].kind.as_str(), hits[0].index), ("attach", 1));
+        // 添付なしの従来の呼び方は変わらない
+        assert!(search_meta(&meta, &[], "レジュメ", None, 10).0.is_empty());
     }
 }

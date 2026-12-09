@@ -1,0 +1,12 @@
+/* スクショの範囲選び（全画面の重ね窓）。撮っておいた画面を背景にして、囲んだ所だけ明るく見せる */
+html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor: crosshair; user-select: none; }
+#bg { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: fill; }
+#shade { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); }
+#sel { position: fixed; border: 2px solid #3b82f6; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45); box-sizing: border-box; }
+#sel[hidden] { display: none; }
+#shade.has-sel { background: transparent; }
+#hint {
+  position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+  background: rgba(20, 20, 20, 0.85); color: #fff; padding: 8px 16px; border-radius: 999px;
+  font: 14px/1.4 "Yu Gothic UI", "Segoe UI", sans-serif; pointer-events: none;
+}

@@ -17,6 +17,8 @@ pub struct Settings {
     pub shortcut_record: String,
     /// ★（今の時刻に印）
     pub shortcut_star: String,
+    /// スクショ（画面の範囲を囲んで撮る）
+    pub shortcut_shot: String,
     /// 録音中の文字起こしのスレッド数
     pub live_threads: u32,
     /// 作り直しのスレッド数
@@ -61,6 +63,7 @@ impl Default for Settings {
             big_model: format!("{home}\\models\\cohere-transcribe-2\\cohere-transcribe-2-q5_k.gguf"),
             shortcut_record: "Ctrl+Alt+R".into(),
             shortcut_star: "Ctrl+Alt+B".into(),
+            shortcut_shot: "Ctrl+Alt+S".into(),
             live_threads: 4,
             final_threads: 6,
             mic_device_id: String::new(),
@@ -120,6 +123,7 @@ mod tests {
         let s = Settings::default();
         assert_eq!(s.shortcut_record, "Ctrl+Alt+R");
         assert_eq!(s.shortcut_star, "Ctrl+Alt+B");
+        assert_eq!(s.shortcut_shot, "Ctrl+Alt+S");
         assert!(s.nano_model.ends_with("cohere-transcribe-2-nano-q8_0.gguf"));
         assert!(s.big_model.ends_with("cohere-transcribe-2-q5_k.gguf"));
     }

@@ -11,7 +11,7 @@ use notate_asr::CrispLoader;
 use notate_core::diarize::{self, DiarProgress};
 use notate_core::download;
 use notate_core::library;
-use notate_core::llm::ask::{self, run_ask};
+use notate_core::llm::ask::{self, run_ask_with_refs};
 use notate_core::llm::glossary::{self, glossarize_recording, Term};
 use notate_core::llm::prompts::prompt_lines;
 use notate_core::llm::refs::{split_text_lines, Piece};
@@ -55,12 +55,13 @@ fn kind_label(kind: &str) -> &'static str {
         "glossary" => "用語集",
         "diarize" => "話者の区別",
         "rebuild" => "作り直し",
+        "import" => "取り込み",
         _ => "処理",
     }
 }
 
 /// 重い処理を始める枠を取る。録音中・録音の保存や作り直しの最中・別の重い処理の最中は断る。
-fn begin(app: &AppHandle, id: &str, kind: &'static str) -> Result<Arc<AtomicBool>, String> {
+pub(crate) fn begin(app: &AppHandle, id: &str, kind: &'static str) -> Result<Arc<AtomicBool>, String> {
     let st = app.state::<AppState>();
     let abort = Arc::new(AtomicBool::new(false));
     {
@@ -84,7 +85,7 @@ fn begin(app: &AppHandle, id: &str, kind: &'static str) -> Result<Arc<AtomicBool
     Ok(abort)
 }
 
-fn finish(app: &AppHandle, id: &str, kind: &str, result: Result<serde_json::Value, anyhow::Error>) {
+pub(crate) fn finish(app: &AppHandle, id: &str, kind: &str, result: Result<serde_json::Value, anyhow::Error>) {
     let st = app.state::<AppState>();
     *st.heavy.lock().unwrap() = None;
     let payload = match result {
@@ -99,7 +100,7 @@ fn finish(app: &AppHandle, id: &str, kind: &str, result: Result<serde_json::Valu
     let _ = app.emit("ai-done", payload);
 }
 
-fn set_progress(app: &AppHandle, id: &str, kind: &str, status: &str, percent: Option<u32>) {
+pub(crate) fn set_progress(app: &AppHandle, id: &str, kind: &str, status: &str, percent: Option<u32>) {
     if let Some(j) = app.state::<AppState>().heavy.lock().unwrap().as_mut() {
         j.status = status.to_string();
         if percent.is_some() {
@@ -257,7 +258,9 @@ pub fn start_ask(app: AppHandle, id: String, question: String) -> Result<(), Str
         set_progress(app, id, "ask", "考えています…", None);
         let (a2, i2) = (app.clone(), id.to_string());
         let mut th = Throttle::new();
-        let answer = run_ask(g, &lines, summary.as_deref(), &history, &mut |s| {
+        // 添付した資料（画像の文字と「AI に読ませる」にしたファイル）も根拠にする
+        let refs = summary::refs_for_ai(g.chat.n_ctx(), &dir);
+        let answer = run_ask_with_refs(g, &lines, summary.as_deref(), &refs, &history, &mut |s| {
             if th.due() {
                 emit_stream(&a2, &i2, "ask", s);
             }

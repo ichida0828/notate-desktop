@@ -1,6 +1,6 @@
 //! 保存先（普通のフォルダ）の読み書き。録音 1 回が `YYYY-MM-DD_HHMM` のフォルダ 1 つ。
 
-use crate::transcript::{build_transcript_md, RecordingMeta, Speaker};
+use crate::transcript::{build_transcript_md_with, RecordingMeta, Speaker};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -51,9 +51,23 @@ pub fn create_recording_dir(root: &Path, now: chrono::NaiveDateTime) -> Result<(
 pub fn save_meta(dir: &Path, meta: &RecordingMeta) -> Result<()> {
     let json = serde_json::to_string_pretty(meta)?;
     write_atomic(&dir.join("meta.json"), json.as_bytes())?;
-    let md = build_transcript_md(&meta.heading(), &meta.lines, &|l| meta.line_label(l));
-    write_atomic(&dir.join("transcript.md"), md.as_bytes())?;
-    Ok(())
+    write_transcript(dir, meta)
+}
+
+/// transcript.md だけを書く。添付（スクショ・時刻に差し込んだファイル）は attachments.json から読んで本文に差し込む。
+fn write_transcript(dir: &Path, meta: &RecordingMeta) -> Result<()> {
+    let items = crate::attach::load_or_empty(dir);
+    let md = build_transcript_md_with(&meta.heading(), &meta.lines, &|l| meta.line_label(l), &items);
+    write_atomic(&dir.join("transcript.md"), md.as_bytes())
+}
+
+/// 添付が変わったあとに transcript.md を書き直す。meta.json がまだ無い（録音中・保存中）なら何もしない。
+pub fn refresh_transcript(dir: &Path) -> Result<()> {
+    if !dir.join("meta.json").is_file() {
+        return Ok(());
+    }
+    let meta = load_meta(dir)?;
+    write_transcript(dir, &meta)
 }
 
 fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
@@ -253,6 +267,31 @@ mod tests {
         assert!(set_line_star(&r, id, 9, true).is_err());
         let md = std::fs::read_to_string(r.join(id).join("transcript.md")).unwrap();
         assert!(md.contains("自分: あ ★"));
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn 添付を足すと_transcript_に画像のリンクが入る() {
+        let r = root("attach");
+        let id = "2026-12-09_1930";
+        let dir = r.join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        // 録音中に撮った（meta.json はまだ無い）→ 何も書かない
+        crate::attach::add_shot(&dir, b"png", 2_000, "画面の文字").unwrap();
+        refresh_transcript(&dir).unwrap();
+        assert!(!dir.join("transcript.md").exists());
+        // 保存すると差し込まれる（1 行目[00:01]と 2 行目[00:03]の間）
+        save_meta(&dir, &meta(id)).unwrap();
+        let md = std::fs::read_to_string(dir.join("transcript.md")).unwrap();
+        let a = md.find("[00:01] 自分: あ").unwrap();
+        let b = md.find("![スクショ 00:02](images/shot-001.png)").unwrap();
+        let c = md.find("[00:03] 相手: い").unwrap();
+        assert!(a < b && b < c, "{md}");
+        assert!(md.contains("> 画像の文字: 画面の文字"));
+        // 添付を外して書き直すと消える
+        crate::attach::remove(&dir, "a1").unwrap();
+        refresh_transcript(&dir).unwrap();
+        assert!(!std::fs::read_to_string(dir.join("transcript.md")).unwrap().contains("shot-001"));
         let _ = std::fs::remove_dir_all(&r);
     }
 

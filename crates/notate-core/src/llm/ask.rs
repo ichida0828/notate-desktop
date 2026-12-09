@@ -130,8 +130,8 @@ pub fn select_relevant(lines: &[PromptLine], query: &str, budget_chars: usize, w
 
 // ---------------------------------------------------------------- 質問を実行する
 
-fn build(body: &str, partial: bool, history: &[ChatMessage]) -> Vec<ChatMessage> {
-    let mut v = vec![ChatMessage::system(prompts::ask_system(body, partial))];
+fn build(body: &str, partial: bool, refs: &str, history: &[ChatMessage]) -> Vec<ChatMessage> {
+    let mut v = vec![ChatMessage::system(prompts::ask_system_with_refs(body, partial, refs))];
     v.extend(history.iter().cloned());
     v
 }
@@ -140,6 +140,12 @@ fn build(body: &str, partial: bool, history: &[ChatMessage]) -> Vec<ChatMessage>
 /// 本文が文脈に入りきらないときは、関係しそうな部分（と、あれば要約）を渡す。
 /// 会話が長くなって入りきらないときは、古いやり取りから落とす（最後の質問は残す）。
 pub fn run_ask(g: &mut Gen, lines: &[PromptLine], summary: Option<&str>, history: &[ChatMessage], on_text: &mut dyn FnMut(&str)) -> Result<String> {
+    run_ask_with_refs(g, lines, summary, "", history, on_text)
+}
+
+/// 添付資料（`refs`、出典名つき）も根拠に使わせる版。資料は呼ぶ側が文脈の約 4 分の 1 までに切り詰めて渡す
+/// （`summary::refs_for_ai`）。本文を選ぶときの予算（`room`）にも資料の分が入る。
+pub fn run_ask_with_refs(g: &mut Gen, lines: &[PromptLine], summary: Option<&str>, refs: &str, history: &[ChatMessage], on_text: &mut dyn FnMut(&str)) -> Result<String> {
     if history.last().map_or(true, |m| m.role != "user") {
         bail!("質問がありません");
     }
@@ -150,7 +156,7 @@ pub fn run_ask(g: &mut Gen, lines: &[PromptLine], summary: Option<&str>, history
 
     let messages = loop {
         // まず本文を全部渡してみる
-        let full = build(&body, false, &hist);
+        let full = build(&body, false, refs, &hist);
         if g.count(&full)? <= room {
             break full;
         }
@@ -167,7 +173,7 @@ pub fn run_ask(g: &mut Gen, lines: &[PromptLine], summary: Option<&str>, history
 【本文の一部】
 {}", s.trim(), b);
             }
-            let m = build(&b, true, &hist);
+            let m = build(&b, true, refs, &hist);
             if g.count(&m)? <= room {
                 found = Some(m);
                 break;
@@ -271,6 +277,29 @@ mod tests {
         assert_eq!(c.len(), 2);
         assert!(c[0].content.contains("[00:04] 相手: あ"));
         assert!(!c[0].content.contains("一部だけを渡します"));
+    }
+
+    #[test]
+    fn 添付資料は質問の指示に入る_長い本文でも残る() {
+        let refs = "■ 出典: レジュメ.pdf
+配布資料の文章";
+        let lines: Vec<_> = (0..5).map(|i| pl(i * 1000, "あ")).collect();
+        let mut chat = FakeChat::new(50_000, |_| "ok".to_string());
+        let mut g = Gen { chat: &mut chat, abort: Arc::new(AtomicBool::new(false)) };
+        run_ask_with_refs(&mut g, &lines, None, refs, &[ChatMessage::user("何？")], &mut |_| {}).unwrap();
+        let sys = &chat.calls[0][0].content;
+        assert!(sys.contains("■ 出典: レジュメ.pdf
+配布資料の文章"));
+        assert!(sys.ends_with("[00:04] 相手: あ"));
+        // 長い本文（一部だけ渡す）でも資料は残り、全体は文脈に収まる
+        let lines = long_lines();
+        let mut chat = FakeChat::new(4000, |_| "ok".to_string());
+        let mut g = Gen { chat: &mut chat, abort: Arc::new(AtomicBool::new(false)) };
+        run_ask_with_refs(&mut g, &lines, Some("要約です"), refs, &[ChatMessage::user("ティンプーでは何を調査した？")], &mut |_| {}).unwrap();
+        let sys = &chat.calls[0][0].content;
+        assert!(sys.contains("一部だけを渡します") && sys.contains("レジュメ.pdf"));
+        let toks: usize = chat.calls[0].iter().map(|x| x.content.chars().count() + 4).sum::<usize>() + 8;
+        assert!(toks <= 4000 - 1200, "{toks}");
     }
 
     #[test]

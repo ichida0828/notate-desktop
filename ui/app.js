@@ -29,6 +29,7 @@ const S = {
   dl: { active: false, phase: '', done: 0, total: 0 }, // 話者の区別のモデルのダウンロード
   diarN: 0, // 話者の区別の人数（0 = 自動）
   spkEditing: 0, // 名前を付け替え中の相手の番号（0 = なし）
+  attach: { id: null, items: [] }, // 選んでいる録音の添付（get_attachments の結果）
 };
 
 // ---------------------------------------------------------------- 整形
@@ -246,7 +247,7 @@ function hitRow(g, h) {
   b.className = 'hit';
   const meta = document.createElement('div');
   meta.className = 'hit-meta';
-  const kind = { title: '題名', line: h.speaker === 'me' ? '自分' : '相手', note: 'メモ' }[h.kind];
+  const kind = { title: '題名', line: h.speaker === 'me' ? '自分' : '相手', note: 'メモ', attach: '添付' }[h.kind];
   meta.textContent = h.kind === 'title' ? kind : `${fmtTs(h.ms)}　${kind}`;
   if (h.star) {
     const st = document.createElement('span');
@@ -279,6 +280,7 @@ async function openHit(id, h) {
   openFind({ query: S.search.query, focus: false, pick: { kind: h.kind, index: h.index } });
   if (h.kind === 'line') jumpToLine(h.index, { seek: true });
   else if (h.kind === 'note') jumpToNote(h.index, { seek: true });
+  else if (h.kind === 'attach') jumpToAttach(h.index, { seek: true });
 }
 
 $('q').addEventListener('input', debounce(runSearch, 200));
@@ -324,6 +326,7 @@ async function select(id) {
   }
   S.ai = null;
   S.spkEditing = 0;
+  await loadAttachments(id);
   if (S.view) await loadAi(id);
   renderList();
   if (S.search.groups) renderSearch();
@@ -357,6 +360,7 @@ function renderDetail() {
   if (!S.titleEditing) $('d-title').textContent = title;
   $('d-sub').textContent = sub;
   $('btn-open-folder').hidden = !S.view;
+  $('btn-shot').hidden = !(S.view || isLive);
   $('btn-find').hidden = !S.view;
   $('btn-export').hidden = !S.view || !!S.busy[id];
   $('btn-title').hidden = !canEdit() || S.titleEditing;
@@ -371,6 +375,7 @@ function renderDetail() {
   renderStarbar();
   renderSpkbar();
   renderAi();
+  renderAttachPane();
 }
 
 // 本文の行。スクロール位置は保つ
@@ -388,7 +393,12 @@ function renderLines() {
     box.appendChild(d);
   }
   const editable = canEdit();
-  lines.forEach((l, i) => box.appendChild(lineRow(l, i, editable)));
+  const slots = attachSlots();
+  lines.forEach((l, i) => {
+    for (const a of slots.get(i) || []) box.appendChild(attachRow(a));
+    box.appendChild(lineRow(l, i, editable));
+  });
+  for (const a of slots.get(lines.length) || []) box.appendChild(attachRow(a));
   if (!S.view) box.scrollTop = box.scrollHeight;
   else box.scrollTop = keepTop;
   S.activeLine = -1;
@@ -733,6 +743,7 @@ function applyFindMarks() {
 function focusHit(h) {
   if (!h) return;
   if (h.kind === 'line') jumpToLine(h.index);
+  else if (h.kind === 'attach') jumpToAttach(h.index);
   else jumpToNote(h.index);
 }
 function stepFind(d) {
@@ -1139,6 +1150,304 @@ listen('saved', async (ev) => {
 });
 listen('warning', (ev) => toast(String(ev.payload)));
 
+// ---------------------------------------------------------------- 添付（スクショ・PC 内ファイル）
+async function loadAttachments(id) {
+  try {
+    S.attach = { id, items: await invoke('get_attachments', { id }) };
+  } catch (_) {
+    S.attach = { id, items: [] };
+  }
+}
+const attachItems = () => (S.attach.id === S.selected ? S.attach.items : []);
+
+// 本文の「何行目の前に」入れるか（slot）ごとの添付
+function attachSlots() {
+  const m = new Map();
+  if (!S.view) return m;
+  for (const a of attachItems()) {
+    if (a.ms === null || a.ms === undefined || a.slot === null || a.slot === undefined) continue;
+    if (!m.has(a.slot)) m.set(a.slot, []);
+    m.get(a.slot).push(a);
+  }
+  return m;
+}
+
+function openImage(a) {
+  $('dlg-image-img').src = convertFileSrc(a.abs);
+  $('dlg-image-cap').textContent = a.desc ? `${a.name}　画像の文字: ${a.desc}` : a.name;
+  $('dlg-image').showModal();
+}
+$('dlg-image-close').addEventListener('click', () => $('dlg-image').close());
+$('dlg-image').addEventListener('click', (e) => {
+  if (e.target === $('dlg-image')) $('dlg-image').close();
+});
+
+async function openAttach(a) {
+  try {
+    const msg = await invoke('open_attach', { id: S.selected, attId: a.id });
+    if (msg) toast(msg, true);
+  } catch (e) {
+    toast(String(e));
+    await reloadAttachments();
+  }
+}
+
+// 本文の中の添付（小さく差し込む。画像は押すと拡大、ファイルは押すと開く）
+function attachRow(a) {
+  const row = document.createElement('div');
+  row.className = 'att-row ' + (a.kind === 'shot' ? 'shot' : 'file');
+  row.dataset.att = a.id;
+  const ts = document.createElement('button');
+  ts.className = 'nts';
+  ts.textContent = fmtTs(a.ms);
+  ts.title = 'ここから再生';
+  ts.addEventListener('click', () => playFrom(a.ms));
+  const body = document.createElement('div');
+  body.className = 'att-body';
+  if (a.kind === 'shot') {
+    if (a.exists) {
+      const img = document.createElement('img');
+      img.className = 'att-thumb';
+      img.src = convertFileSrc(a.abs);
+      img.alt = a.name;
+      img.loading = 'lazy';
+      img.title = 'クリックで拡大';
+      img.addEventListener('click', () => openImage(a));
+      body.appendChild(img);
+    } else {
+      const m = document.createElement('span');
+      m.className = 'att-missing';
+      m.textContent = `${a.name}（画像が見つかりません）`;
+      body.appendChild(m);
+    }
+    if (a.desc) {
+      const d = document.createElement('div');
+      d.className = 'att-desc';
+      d.textContent = '画像の文字: ' + (a.desc.length > 90 ? a.desc.slice(0, 90) + '…' : a.desc);
+      d.title = a.desc;
+      body.appendChild(d);
+    }
+  } else {
+    const b = document.createElement('button');
+    b.className = 'att-chip' + (a.exists ? '' : ' missing');
+    b.textContent = '📎 ' + a.name + (a.exists ? '' : '（見つかりません）');
+    b.title = a.path;
+    b.addEventListener('click', () => openAttach(a));
+    body.appendChild(b);
+  }
+  row.append(ts, body);
+  return row;
+}
+
+function attachBtn(label, title, fn, cls = '') {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.title = title;
+  if (cls) b.className = cls;
+  b.addEventListener('click', fn);
+  return b;
+}
+
+// 右の列の「添付」タブ
+function attachItemEl(a, index) {
+  const el = document.createElement('div');
+  el.className = 'att-item';
+  el.dataset.index = index;
+  const head = document.createElement('div');
+  head.className = 'att-head';
+  const tag = document.createElement('span');
+  tag.className = 'tag';
+  tag.textContent = a.type_label;
+  const name = document.createElement('span');
+  name.className = 'att-name grow ellip';
+  name.textContent = a.name;
+  name.title = a.kind === 'shot' ? a.name : a.path;
+  head.append(tag, name);
+  el.appendChild(head);
+  if (a.kind === 'shot') {
+    if (a.exists) {
+      const img = document.createElement('img');
+      img.className = 'att-thumb big';
+      img.src = convertFileSrc(a.abs);
+      img.alt = a.name;
+      img.addEventListener('click', () => openImage(a));
+      el.appendChild(img);
+    }
+    const sub = document.createElement('div');
+    sub.className = 'att-sub';
+    const t = document.createElement('button');
+    t.className = 'nts';
+    t.textContent = fmtTs(a.ms || 0);
+    t.title = 'ここから再生';
+    t.disabled = !S.view;
+    t.addEventListener('click', () => playFrom(a.ms || 0));
+    sub.append(t, document.createTextNode(a.busy ? ' 画像の文字を読んでいます…' : a.desc ? ' 画像の文字は要約・質問に使われます' : ' 画像の文字は読めませんでした'));
+    el.appendChild(sub);
+    if (a.desc) {
+      const d = document.createElement('div');
+      d.className = 'att-desc full';
+      d.textContent = a.desc;
+      el.appendChild(d);
+    }
+  } else {
+    const sub = document.createElement('div');
+    sub.className = 'att-sub' + (a.exists ? '' : ' att-missing');
+    sub.textContent = a.exists ? a.path : 'ファイルが見つかりません（移動・削除された可能性があります）: ' + a.path;
+    el.appendChild(sub);
+    if (a.kind === 'file' && a.type_label === '画像' && a.desc) {
+      const d = document.createElement('div');
+      d.className = 'att-desc full';
+      d.textContent = '画像の文字: ' + a.desc;
+      el.appendChild(d);
+    }
+  }
+  if (a.busy) {
+    const b = document.createElement('div');
+    b.className = 'att-busy';
+    b.textContent = '文字を取り出しています…';
+    el.appendChild(b);
+  } else if (a.note) {
+    const n = document.createElement('div');
+    n.className = 'att-note';
+    n.textContent = a.note;
+    el.appendChild(n);
+  }
+  const act = document.createElement('div');
+  act.className = 'att-actions';
+  if (a.kind === 'shot') {
+    act.appendChild(attachBtn('拡大', '画像を大きく見る', () => openImage(a)));
+    act.appendChild(attachBtn('削除', '画像ごと外します', async () => {
+      if (!(await askConfirm('スクショを削除します', 'images フォルダの画像も消えます（元に戻せません）。', '削除'))) return;
+      await attachCmd('remove_attach', { attId: a.id });
+    }));
+  } else {
+    act.appendChild(attachBtn('開く', '既定のアプリで開く', () => openAttach(a)));
+    if (a.readable) {
+      const lab = document.createElement('label');
+      lab.className = 'check';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = !!a.read_ai;
+      cb.disabled = a.busy;
+      cb.addEventListener('change', () => attachCmd('set_attach_ai', { attId: a.id, on: cb.checked }));
+      const sp = document.createElement('span');
+      sp.textContent = 'AI に読ませる' + (a.read_ai && a.text_chars ? `（${a.text_chars} 文字）` : '');
+      lab.title = '文字を取り出して、この録音の要約・質問の材料にします';
+      lab.append(cb, sp);
+      act.appendChild(lab);
+    }
+    if (a.ms !== null && a.ms !== undefined) {
+      act.appendChild(attachBtn(`${fmtTs(a.ms)} の位置から外す`, '本文への差し込みをやめます（リンクは残ります）', () => attachCmd('set_attach_ms', { attId: a.id, ms: null })));
+    } else {
+      act.appendChild(attachBtn('この時刻に差し込む', '今の再生位置（録音中は経過時間）に、本文中の印として置きます', () => attachCmd('set_attach_ms', { attId: a.id, ms: currentPosMs() })));
+    }
+    act.appendChild(attachBtn('外す', 'この録音から外します（元のファイルは消えません）', () => attachCmd('remove_attach', { attId: a.id })));
+  }
+  el.appendChild(act);
+  return el;
+}
+
+async function attachCmd(cmd, args) {
+  try {
+    await invoke(cmd, { id: S.selected, ...args });
+  } catch (e) {
+    toast(String(e));
+  }
+  await reloadAttachments();
+}
+
+function renderAttachPane() {
+  const box = $('attach-list');
+  const items = attachItems();
+  box.textContent = '';
+  const can = !!S.selected && !!(S.view || (S.recording && S.recording.id === S.selected));
+  $('btn-attach-add').disabled = !can;
+  if (!items.length) {
+    const d = document.createElement('div');
+    d.className = 'ai-empty';
+    d.textContent = 'まだ添付がありません。スクショ（ボタンかショートカット）や、ファイルのドロップで足せます。';
+    box.appendChild(d);
+  }
+  items.forEach((a, i) => box.appendChild(attachItemEl(a, i)));
+  // 添付があるタブに件数を出す
+  const tab = document.querySelector('.tabs button[data-tab="attach"]');
+  if (tab) tab.textContent = items.length ? `添付 ${items.length}` : '添付';
+}
+
+async function reloadAttachments() {
+  const id = S.selected;
+  if (!id) return;
+  await loadAttachments(id);
+  if (S.selected !== id) return;
+  if (S.view && !S.editing) renderLines();
+  renderAttachPane();
+}
+
+function jumpToAttach(i, { seek = false } = {}) {
+  if (typeof setTab === 'function') setTab('attach');
+  const el = [...$('attach-list').children].find((r) => r.dataset.index === String(i));
+  if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  flash(el);
+  const a = attachItems()[i];
+  if (seek && S.view && a && a.ms) seekTo(a.ms);
+}
+
+function reportAdd(r) {
+  if (!r) return;
+  const parts = [];
+  if (r.added) parts.push(`${r.added} 件を添えました`);
+  if (r.already) parts.push(`${r.already} 件はすでに添えてあります`);
+  if (parts.length) toast(parts.join('、'), true);
+  for (const s of r.skipped || []) toast('添えられませんでした: ' + s);
+}
+
+$('btn-attach-add').addEventListener('click', async () => {
+  try {
+    reportAdd(await invoke('pick_attach_files', { id: S.selected }));
+  } catch (e) {
+    toast(String(e));
+  }
+});
+
+// スクショ: 録音中ならその録音に（経過時間）、そうでなければ開いている録音に（再生位置）
+async function startSnip(hideMain) {
+  try {
+    if (S.recording) await invoke('start_snip', { id: null, ms: null, hideMain });
+    else if (S.view) await invoke('start_snip', { id: S.selected, ms: currentPosMs(), hideMain });
+    else toast('録音を開いてから撮ってください');
+  } catch (e) {
+    toast(String(e));
+  }
+}
+$('btn-shot').addEventListener('click', () => startSnip(true));
+listen('screenshot-request', () => startSnip(false));
+listen('screenshot-taken', (ev) => toast(`スクショを撮りました（${fmtTs(ev.payload.ms)}）。画像の文字を読んでいます`, true));
+listen('attachments-changed', async (ev) => {
+  if (ev.payload.id === S.selected) await reloadAttachments();
+});
+
+// ドラッグ＆ドロップ（Tauri が窓へのファイルのドロップを知らせる）
+const canDrop = () => !!S.selected && !$('detail').hidden;
+listen('tauri://drag-enter', () => {
+  if (canDrop()) $('drop-hint').hidden = false;
+});
+listen('tauri://drag-leave', () => ($('drop-hint').hidden = true));
+listen('tauri://drag-drop', async (ev) => {
+  $('drop-hint').hidden = true;
+  const paths = (ev.payload && ev.payload.paths) || [];
+  if (!paths.length) return;
+  if (!canDrop()) {
+    toast('録音を開いてから、ファイルを落としてください');
+    return;
+  }
+  try {
+    reportAdd(await invoke('attach_paths', { id: S.selected, paths }));
+  } catch (e) {
+    toast(String(e));
+  }
+});
+
 // ---------------------------------------------------------------- 設定
 function normalizeKey(e) {
   const k = e.key;
@@ -1159,7 +1468,7 @@ function normalizeKey(e) {
   if (mods.length === 0) return null;
   return [...mods, name].join('+');
 }
-for (const id of ['s-key-rec', 's-key-star']) {
+for (const id of ['s-key-rec', 's-key-star', 's-key-shot']) {
   $(id).addEventListener('keydown', (e) => {
     if (e.key === 'Tab' || e.key === 'Escape') return;
     e.preventDefault();
@@ -1212,6 +1521,7 @@ function openSettings() {
   $('s-root-hint').textContent = `空にすると ${S.defaultRoot} に保存します`;
   $('s-key-rec').value = s.shortcut_record;
   $('s-key-star').value = s.shortcut_star;
+  $('s-key-shot').value = s.shortcut_shot;
   $('s-nano').value = s.nano_model;
   $('s-big').value = s.big_model;
   $('s-live-threads').value = s.live_threads;
@@ -1246,6 +1556,7 @@ $('dlg-form').addEventListener('submit', async (e) => {
     mic_device_name: micName(),
     shortcut_record: $('s-key-rec').value.trim(),
     shortcut_star: $('s-key-star').value.trim(),
+    shortcut_shot: $('s-key-shot').value.trim(),
     live_threads: Math.max(1, parseInt($('s-live-threads').value, 10) || 4),
     final_threads: Math.max(1, parseInt($('s-final-threads').value, 10) || 6),
     llm_model: $('s-llm').value.trim(),
@@ -1275,6 +1586,7 @@ function applyState(st) {
   $('rec-key').textContent = rk;
   $('empty-key-rec').textContent = rk;
   $('empty-key-star').textContent = sk;
+  $('btn-shot').title = `画面の範囲を囲んで撮ります（${keyLabel(st.settings.shortcut_shot)}）。撮った時刻（録音中は経過時間、再生中は再生位置）の本文に差し込まれます`;
   $('opt-skip').checked = !!st.settings.skip_silence;
   $('opt-rate').value = String(st.settings.playback_rate || 1);
   applyRate();

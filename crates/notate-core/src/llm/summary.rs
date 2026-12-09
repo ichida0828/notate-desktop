@@ -98,20 +98,26 @@ fn limit(n_ctx: usize) -> usize {
 
 /// 要約を作る。`lines` は本文、`duration_ms` は録音の長さ。結果は Markdown。
 pub fn run_summary(g: &mut Gen, lines: &[PromptLine], duration_ms: u64, rep: &mut Reporter) -> Result<String> {
+    run_summary_with_refs(g, lines, duration_ms, "", rep)
+}
+
+/// 添付資料（`refs`、出典名つき。収まる長さに切り詰めて渡す）も入れて要約する。最終の要約にだけ資料を入れる
+/// （部分ごとの要点メモは、その部分の発言だけを見る）。
+pub fn run_summary_with_refs(g: &mut Gen, lines: &[PromptLine], duration_ms: u64, refs: &str, rep: &mut Reporter) -> Result<String> {
     let n_ctx = g.chat.n_ctx();
     let body = prompts::render_lines(lines);
     let lim = limit(n_ctx);
 
-    let full = g.count(&prompts::summary_messages(&body, false))?;
+    let full = g.count(&prompts::summary_messages_with_refs(&body, false, refs))?;
     (rep.status)("要約しています…");
     if full <= lim {
-        let msgs = prompts::summary_messages(&body, false);
+        let msgs = prompts::summary_messages_with_refs(&body, false, refs);
         return g.run(&msgs, MAX_OUTPUT_TOKENS, 0.3, &mut |t| (rep.stream)(t));
     }
 
     // 長い本文: 部分ごとに要点メモ → メモをつないで最終の要約
     let empty_note = g.count(&prompts::note_messages("", "00:00〜00:00", 1, 1))?;
-    let empty_full = g.count(&prompts::summary_messages("", false))?;
+    let empty_full = g.count(&prompts::summary_messages_with_refs("", false, refs))?;
     let body_tokens = full.saturating_sub(empty_full).max(1);
     let mut chars = chars_for_budget(lim.saturating_sub(empty_note), body_tokens, body.chars().count());
     let mut chunks = chunk_lines(lines, chars, duration_ms);
@@ -152,7 +158,7 @@ pub fn run_summary(g: &mut Gen, lines: &[PromptLine], duration_ms: u64, rep: &mu
     let mut current = notes;
     for round in 1..=3 {
         let joined = current.join("\n\n");
-        if g.count(&prompts::summary_messages(&joined, true))? <= lim {
+        if g.count(&prompts::summary_messages_with_refs(&joined, true, refs))? <= lim {
             break;
         }
         let per_token = joined.chars().count() as f64 / g.count(&prompts::merge_notes_messages(&joined))?.max(1) as f64;
@@ -185,8 +191,14 @@ pub fn run_summary(g: &mut Gen, lines: &[PromptLine], duration_ms: u64, rep: &mu
 
     (rep.status)("メモをつないで最終の要約を作っています…");
     (rep.stream)("");
-    let msgs = prompts::summary_messages(&current.join("\n\n"), true);
+    let msgs = prompts::summary_messages_with_refs(&current.join("\n\n"), true, refs);
     g.run(&msgs, MAX_OUTPUT_TOKENS, 0.3, &mut |t| (rep.stream)(t))
+}
+
+/// 録音に添えた資料（画像の文字と「AI に読ませる」にしたファイルの文字）を、文脈の長さ（トークン）に合わせて切り詰めた文字列にする。
+/// 文脈の 4 分の 1 ほどの文字数までにする（日本語は 1 文字がおよそ 1 トークン前後）。
+pub fn refs_for_ai(n_ctx: usize, dir: &Path) -> String {
+    crate::attach::format_refs(&crate::attach::ref_docs(dir), (n_ctx / 4).max(500))
 }
 
 /// summary.md の書き込み（別名に書いてから置き換える）
@@ -215,7 +227,8 @@ pub fn summarize_recording(g: &mut Gen, dir: &Path, rep: &mut Reporter) -> Resul
     if lines.is_empty() {
         anyhow::bail!("文字起こしがありません");
     }
-    let text = run_summary(g, &lines, meta.duration_ms, rep)?;
+    let refs = refs_for_ai(g.chat.n_ctx(), dir);
+    let text = run_summary_with_refs(g, &lines, meta.duration_ms, &refs, rep)?;
     if text.trim().is_empty() {
         anyhow::bail!("要約が空でした。もう一度お試しください");
     }
@@ -294,6 +307,33 @@ mod tests {
         assert!(out.contains("[00:10]"));
         assert_eq!(chat.calls.len(), 1);
         assert!(chat.calls[0][1].content.contains("[00:20] 自分: あいうえお"));
+    }
+
+    #[test]
+    fn 添付資料は最終の要約にだけ入る() {
+        let refs = "■ 出典: レジュメ.pdf
+配布資料";
+        let run_with = |chat: &mut FakeChat, lines: &[PromptLine], dur: u64| {
+            let mut g = Gen { chat, abort: Arc::new(AtomicBool::new(false)) };
+            let mut rep = Reporter { status: &mut |_| {}, stream: &mut |_| {} };
+            run_summary_with_refs(&mut g, lines, dur, refs, &mut rep).unwrap()
+        };
+        // 短い本文: 1 回の要約の system に資料が入る
+        let mut chat = FakeChat::new(100_000, |_| "## 概要
+ok".to_string());
+        let lines: Vec<_> = (0..5).map(|i| pl(i * 10_000, "あいうえお")).collect();
+        run_with(&mut chat, &lines, 60_000);
+        assert_eq!(chat.calls.len(), 1);
+        assert!(chat.calls[0][0].content.contains("■ 出典: レジュメ.pdf"));
+        // 長い本文: 部分のメモには入らず、最終の要約にだけ入る
+        let mut chat = FakeChat::new(3400, |m| if m[0].content.contains("要点メモを作る") { "- メモ [00:00]".to_string() } else { "## 概要
+最終".to_string() });
+        let lines: Vec<_> = (0..200).map(|i| pl(i * 10_000, "あいうえおかきくけこ")).collect();
+        run_with(&mut chat, &lines, 2_000_000);
+        let (notes, finals): (Vec<_>, Vec<_>) = chat.calls.iter().partition(|c| c[0].content.contains("要点メモを作る"));
+        assert!(notes.len() >= 3 && notes.iter().all(|c| !c[0].content.contains("レジュメ.pdf")));
+        assert_eq!(finals.len(), 1);
+        assert!(finals[0][0].content.contains("レジュメ.pdf"));
     }
 
     #[test]

@@ -44,6 +44,18 @@ const SPEAKERS: &str = "本文の各行は「[時刻] 話者名: 発言」の形
 
 const EVIDENCE: &str = "【必須】概要を除くすべての箇条書きの末尾に、根拠になった本文の時刻を、本文にある `[mm:ss]` の形のまま 1〜2 個付ける（例: `- 1974 年にアフリカへ渡航した。[05:12]`）。時刻のない項目は不可。本文にない時刻は書かない。";
 
+/// 添付資料（本人が録音に添えたファイルと画像の文字）を system に足す節。資料が無ければ空。
+pub fn refs_section(refs: &str) -> String {
+    if refs.trim().is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n【添付資料】\n以下は、本人がこの録音に添えたファイルや画像から読み取った文字です（発言ではなく参考資料。画像の文字は読み取りの誤りを含みます）。\
+資料の内容を使うときは、出典名（■ の後のファイル名）を示し、発言と取り違えない。資料から書く項目には、時刻の代わりに `[出典: 名前]` を付けてよい。\n\n{}",
+        refs.trim()
+    )
+}
+
 /// 最終の要約の指示（system）
 pub fn summary_system() -> String {
     format!(
@@ -65,12 +77,17 @@ pub fn summary_system() -> String {
 
 /// 最終の要約を作る入力。`body` は本文、または部分ごとの要点メモをつないだもの。
 pub fn summary_messages(body: &str, from_notes: bool) -> Vec<ChatMessage> {
+    summary_messages_with_refs(body, from_notes, "")
+}
+
+/// 添付資料（`refs`、出典名つきの文字）も渡す版
+pub fn summary_messages_with_refs(body: &str, from_notes: bool, refs: &str) -> Vec<ChatMessage> {
     let intro = if from_notes {
         "次は、長い文字起こしを部分ごとにまとめた要点メモです（各項目の末尾の `[mm:ss]` は根拠の時刻です）。これをもとに、全体の要約を作ってください。"
     } else {
         "次は文字起こしの本文です。要約してください。"
     };
-    vec![ChatMessage::system(summary_system()), ChatMessage::user(format!("{intro}\n\n{body}"))]
+    vec![ChatMessage::system(format!("{}{}", summary_system(), refs_section(refs))), ChatMessage::user(format!("{intro}\n\n{body}"))]
 }
 
 /// 本文の 1 部分を要点メモにする入力
@@ -97,6 +114,11 @@ pub fn merge_notes_messages(notes: &str) -> Vec<ChatMessage> {
 
 /// 質問用の system。`body` は時刻付きの本文（または、長いときは関係しそうな部分と要約）
 pub fn ask_system(body: &str, partial: bool) -> String {
+    ask_system_with_refs(body, partial, "")
+}
+
+/// 添付資料（`refs`）も根拠に使わせる版。資料は本文の前に置く（本文が末尾）。
+pub fn ask_system_with_refs(body: &str, partial: bool, refs: &str) -> String {
     let kind = if partial {
         "文字起こしの本文のうち質問に関係しそうな部分（長いため一部だけを渡します。行頭は `[mm:ss]` の時刻。「…」の行は省いた部分）と、あれば要約"
     } else {
@@ -105,7 +127,8 @@ pub fn ask_system(body: &str, partial: bool) -> String {
     format!(
         "あなたは録音された講義や会議について質問に答えるアシスタントです。次の{kind}だけを根拠に、日本語で簡潔に答えてください。\
 答えの根拠になった箇所の時刻を、本文にある `[mm:ss]` の形のまま添えてください（本文にない時刻は書かない）。\
-本文に書かれていないことは「本文からは分かりません」と答えてください。{SPEAKERS}誰の発言かも答えに含めてください。\n\n---\n{body}"
+本文に書かれていないことは「本文からは分かりません」と答えてください。{SPEAKERS}誰の発言かも答えに含めてください。{}\n\n---\n{body}",
+        refs_section(refs)
     )
 }
 
@@ -182,6 +205,22 @@ mod tests {
         assert!(s.contains("本文からは分かりません"));
         assert!(!s.contains("一部だけを渡します"));
         assert!(ask_system("x", true).contains("一部だけを渡します"));
+    }
+
+    #[test]
+    fn 添付資料は出典名つきで_要約と質問の指示に入る() {
+        let refs = "■ 出典: レジュメ.pdf\n第3回の資料";
+        let m = summary_messages_with_refs("[00:01] 自分: あ", false, refs);
+        assert!(m[0].content.contains("【添付資料】") && m[0].content.contains("■ 出典: レジュメ.pdf\n第3回の資料"));
+        assert!(m[0].content.contains("[出典: 名前]"));
+        assert!(m[1].content.ends_with("[00:01] 自分: あ"));
+        // 資料なしは従来どおり
+        assert_eq!(summary_messages_with_refs("x", false, " "), summary_messages("x", false));
+        assert!(!summary_messages("x", false)[0].content.contains("添付資料"));
+        let a = ask_system_with_refs("[00:01] 自分: あ", false, refs);
+        assert!(a.contains("■ 出典: レジュメ.pdf"));
+        assert!(a.ends_with("\n\n---\n[00:01] 自分: あ"));
+        assert_eq!(ask_system_with_refs("b", true, ""), ask_system("b", true));
     }
 
     #[test]

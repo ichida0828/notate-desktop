@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Notate の画面が使う権限",
-  "windows": ["main", "mini"],
+  "windows": ["main", "mini", "snip"],
   "permissions": ["core:default"]
 }
