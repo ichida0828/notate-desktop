@@ -9,7 +9,7 @@ const S = {
   view: null, // { meta, dir, mix_path, notes, silence }
   live: [], // 録音中の本文（その場の文字起こし）
   recording: null, // { id, started_ms, stars }
-  busy: {}, // 保存・作り直し中の録音 id → 'finishing' | 'refining'
+  busy: {}, // 保存・作り直し・話者の区別の最中の録音 id → 'finishing' | 'refining' | 'diarizing'
   progress: {}, // id → { done, total }
   settings: null,
   defaultRoot: '',
@@ -20,6 +20,15 @@ const S = {
   titleEditing: false,
   find: { open: false, query: '', hits: [], cur: -1 }, // この録音の中で探す
   search: { query: '', groups: null, seq: 0 }, // 全録音の検索
+  tab: 'notes', // 右の列: notes | summary | ask | glossary
+  ai: null, // 選んでいる録音の { summary, glossary, ask }（get_ai の結果）
+  run: null, // 動いている AI の処理 { id, kind, status, percent, stream }
+  pendingQ: null, // 答えを待っている質問 { id, text }
+  diar: { ready: false, dir: '', size_text: '', total_bytes: 0, downloading: false },
+  llmPresets: [],
+  dl: { active: false, phase: '', done: 0, total: 0 }, // 話者の区別のモデルのダウンロード
+  diarN: 0, // 話者の区別の人数（0 = 自動）
+  spkEditing: 0, // 名前を付け替え中の相手の番号（0 = なし）
 };
 
 // ---------------------------------------------------------------- 整形
@@ -81,6 +90,17 @@ function canEdit() {
   const id = S.selected;
   return !!(S.view && id && !S.busy[id] && !(S.recording && S.recording.id === id));
 }
+
+// 行の話者の表示名（自分／相手／区別済みの相手の名前）
+function otherName(meta, no) {
+  const n = (meta.other_names || [])[no - 1];
+  return n && n.trim() ? n.trim() : `相手${no}`;
+}
+function lineLabel(l) {
+  if (l.speaker === 'me') return '自分';
+  return l.other_no && S.view ? otherName(S.view.meta, l.other_no) : '相手';
+}
+const otherCount = (meta) => meta.lines.reduce((m, l) => Math.max(m, l.other_no || 0), 0);
 
 const recTitle = (r) => r.title || fmtDate(r.started_at);
 
@@ -151,6 +171,7 @@ function listItem(r) {
       t2.appendChild(ed);
     }
     if (S.busy[r.id] === 'refining') t1.appendChild(tag('作り直し中', 'work'));
+    else if (S.busy[r.id] === 'diarizing') t1.appendChild(tag('話者を区別中', 'work'));
     else if (S.busy[r.id] === 'finishing') t1.appendChild(tag('保存中', 'work'));
     else if (r.model === 'nano' && r.refine === 'failed') t1.appendChild(tag('その場の結果'));
   }
@@ -301,6 +322,9 @@ async function select(id) {
     }
     S.notesId = id;
   }
+  S.ai = null;
+  S.spkEditing = 0;
+  if (S.view) await loadAi(id);
   renderList();
   if (S.search.groups) renderSearch();
   renderDetail();
@@ -337,10 +361,16 @@ function renderDetail() {
   $('btn-export').hidden = !S.view || !!S.busy[id];
   $('btn-title').hidden = !canEdit() || S.titleEditing;
   $('player').hidden = !S.view;
+  $('btn-rebuild').hidden = !S.view || !!S.busy[id];
+  const why = aiReason();
+  $('btn-rebuild').disabled = !!why;
+  $('btn-rebuild').title = why || '大きいモデル（2B）で、この録音の文字起こしを作り直します';
 
   renderBanner();
   renderLines();
   renderStarbar();
+  renderSpkbar();
+  renderAi();
 }
 
 // 本文の行。スクロール位置は保つ
@@ -375,7 +405,8 @@ function lineRow(l, i, editable) {
   ts.textContent = fmtTs(l.start_ms);
   const who = document.createElement('div');
   who.className = 'who';
-  who.textContent = l.speaker === 'me' ? '自分' : '相手';
+  who.textContent = lineLabel(l);
+  if (l.speaker === 'other' && l.other_no) row.classList.add('split');
   const tx = document.createElement('div');
   tx.className = 'tx';
   const tt = document.createElement('span');
@@ -441,6 +472,18 @@ function renderBanner() {
     $('banner-num').textContent = `${p.done} / ${p.total}`;
     bar.classList.remove('indeterminate');
     $('bar-fill').style.width = `${Math.round((p.done / p.total) * 100)}%`;
+  } else if (ph === 'diarizing') {
+    const r = S.run && S.run.id === id && S.run.kind === 'diarize' ? S.run : null;
+    $('banner-text').textContent = (r && r.status) || '話者を区別しています';
+    if (r && r.percent != null) {
+      $('banner-num').textContent = `${r.percent}%`;
+      bar.classList.remove('indeterminate');
+      $('bar-fill').style.width = `${r.percent}%`;
+    } else {
+      $('banner-num').textContent = '';
+      bar.classList.add('indeterminate');
+      $('bar-fill').style.width = '';
+    }
   } else {
     $('banner-text').textContent = ph === 'refining' ? '大きいモデルを読み込んでいます' : '録音を保存しています';
     $('banner-num').textContent = '';
@@ -1067,12 +1110,12 @@ listen('live-line', (ev) => {
 });
 listen('phase', async (ev) => {
   const { id, phase } = ev.payload;
-  if (phase === 'finishing' || phase === 'refining') S.busy[id] = phase;
+  if (phase === 'finishing' || phase === 'refining' || phase === 'diarizing') S.busy[id] = phase;
   else if (phase === 'idle') {
     delete S.busy[id];
     delete S.progress[id];
   }
-  if (phase === 'idle' || phase === 'refining') await refreshList();
+  if (phase === 'idle' || phase === 'refining' || phase === 'diarizing') await refreshList();
   if (S.selected === id && phase === 'idle') await select(id);
   else {
     renderList();
@@ -1173,6 +1216,10 @@ function openSettings() {
   $('s-big').value = s.big_model;
   $('s-live-threads').value = s.live_threads;
   $('s-final-threads').value = s.final_threads;
+  $('s-llm-threads').value = s.llm_threads;
+  $('s-diar-threads').value = s.diar_threads;
+  fillLlmSelect(s);
+  renderDiarStatus();
   $('dlg').showModal();
 }
 $('btn-settings').addEventListener('click', openSettings);
@@ -1201,6 +1248,9 @@ $('dlg-form').addEventListener('submit', async (e) => {
     shortcut_star: $('s-key-star').value.trim(),
     live_threads: Math.max(1, parseInt($('s-live-threads').value, 10) || 4),
     final_threads: Math.max(1, parseInt($('s-final-threads').value, 10) || 6),
+    llm_model: $('s-llm').value.trim(),
+    llm_threads: Math.max(1, parseInt($('s-llm-threads').value, 10) || 6),
+    diar_threads: Math.max(1, parseInt($('s-diar-threads').value, 10) || 6),
   };
   try {
     applyState(await invoke('save_settings', { settings: next }));
@@ -1217,6 +1267,9 @@ function applyState(st) {
   S.defaultRoot = st.default_root;
   S.recording = st.recording;
   S.busy = st.busy || {};
+  S.diar = st.diar || S.diar;
+  S.llmPresets = st.llm_presets || [];
+  S.run = st.heavy ? { id: st.heavy.id, kind: st.heavy.kind, status: st.heavy.status, percent: st.heavy.percent, stream: (S.run && S.run.id === st.heavy.id && S.run.kind === st.heavy.kind) ? S.run.stream : '' } : null;
   const rk = keyLabel(st.settings.shortcut_record);
   const sk = keyLabel(st.settings.shortcut_star);
   $('rec-key').textContent = rk;
@@ -1228,9 +1281,4 @@ function applyState(st) {
   applyRecordingState();
 }
 
-(async function init() {
-  applyState(await invoke('get_state'));
-  await refreshList();
-  if (S.recording) await select(S.recording.id);
-  else renderDetail();
-})();
+// 起動処理は ai.js の末尾（AI の部品を読み込んだあとに動かす）

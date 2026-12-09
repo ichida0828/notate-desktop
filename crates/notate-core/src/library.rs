@@ -51,7 +51,7 @@ pub fn create_recording_dir(root: &Path, now: chrono::NaiveDateTime) -> Result<(
 pub fn save_meta(dir: &Path, meta: &RecordingMeta) -> Result<()> {
     let json = serde_json::to_string_pretty(meta)?;
     write_atomic(&dir.join("meta.json"), json.as_bytes())?;
-    let md = build_transcript_md(&meta.heading(), &meta.lines);
+    let md = build_transcript_md(&meta.heading(), &meta.lines, &|l| meta.line_label(l));
     write_atomic(&dir.join("transcript.md"), md.as_bytes())?;
     Ok(())
 }
@@ -119,9 +119,23 @@ pub fn update_line(root: &Path, id: &str, index: usize, text: &str, speaker: Spe
     if line.text != text || line.speaker != speaker {
         line.text = text.to_string();
         line.speaker = speaker;
+        if speaker == Speaker::Me {
+            line.other_no = None;
+        }
         line.edited = true;
         save_meta(&dir, &meta)?;
     }
+    Ok(meta)
+}
+
+/// 相手の話者（「相手N」）の名前を付け替えて保存する。空なら既定名に戻る。
+pub fn rename_other(root: &Path, id: &str, no: u32, name: &str) -> Result<RecordingMeta> {
+    let dir = recording_dir(root, id)?;
+    let mut meta = load_meta(&dir)?;
+    if !meta.rename_other(no, name) {
+        bail!("相手{no}はいません");
+    }
+    save_meta(&dir, &meta)?;
     Ok(meta)
 }
 
@@ -156,11 +170,33 @@ mod tests {
             model: "nano".into(),
             refine: "none".into(),
             stars_ms: vec![],
+            other_names: Vec::new(),
             lines: vec![
-                Line { start_ms: 1000, end_ms: 2000, speaker: Speaker::Me, text: "あ".into(), star: false, edited: false },
-                Line { start_ms: 3000, end_ms: 4000, speaker: Speaker::Other, text: "い".into(), star: true, edited: false },
+                Line { start_ms: 1000, end_ms: 2000, speaker: Speaker::Me, text: "あ".into(), star: false, edited: false, other_no: None },
+                Line { start_ms: 3000, end_ms: 4000, speaker: Speaker::Other, text: "い".into(), star: true, edited: false, other_no: None },
             ],
         }
+    }
+
+    #[test]
+    fn 相手の名前を付け替えて保存できる() {
+        let r = root("rename");
+        let id = "2026-12-09_1930";
+        let dir = r.join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut m = meta(id);
+        m.lines[1].other_no = Some(2);
+        m.lines[0].other_no = None;
+        save_meta(&dir, &m).unwrap();
+        let m = rename_other(&r, id, 2, "  山田  さん ").unwrap();
+        assert_eq!(m.line_label(&m.lines[1]), "山田 さん");
+        assert!(std::fs::read_to_string(dir.join("transcript.md")).unwrap().contains("山田 さん: い"));
+        // 空に戻すと既定名
+        let m = rename_other(&r, id, 2, "").unwrap();
+        assert_eq!(m.line_label(&m.lines[1]), "相手2");
+        assert!(m.other_names.is_empty());
+        assert!(rename_other(&r, id, 3, "x").is_err());
+        let _ = std::fs::remove_dir_all(&r);
     }
 
     #[test]

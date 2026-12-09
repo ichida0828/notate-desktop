@@ -25,39 +25,45 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// 録音中の情報（画面用）
 #[derive(Clone, Serialize)]
-struct RecordingInfo {
-    id: String,
+pub(crate) struct RecordingInfo {
+    pub(crate) id: String,
     /// 開始時刻（UNIX エポックからのミリ秒）。小窓の経過時間の表示に使う
     started_ms: u64,
     stars: usize,
 }
 
-struct Active {
+pub(crate) struct Active {
     session: RecordingSession,
-    info: RecordingInfo,
+    pub(crate) info: RecordingInfo,
 }
 
 pub struct AppState {
-    settings: Mutex<Settings>,
+    pub(crate) settings: Mutex<Settings>,
     settings_path: PathBuf,
     default_root: PathBuf,
-    active: Mutex<Option<Active>>,
+    pub(crate) active: Mutex<Option<Active>>,
     /// 保存・作り直しの最中の録音（id → 状態）
-    busy: Mutex<HashMap<String, String>>,
+    pub(crate) busy: Mutex<HashMap<String, String>>,
     /// meta.json の読み→書きが重ならないようにする（編集・★・題名）
-    edit_lock: Mutex<()>,
+    pub(crate) edit_lock: Mutex<()>,
     shortcuts: Mutex<(Option<Shortcut>, Option<Shortcut>)>,
     toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    /// 動いている重い AI の処理（同時に 1 つだけ）
+    pub(crate) heavy: Mutex<Option<crate::ai::HeavyJob>>,
+    /// 話者の区別のモデルの置き場所（アプリのデータフォルダの diar）
+    pub(crate) diar_dir: PathBuf,
+    pub(crate) downloading: Mutex<bool>,
+    pub(crate) dl_cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl AppState {
-    fn root(&self) -> PathBuf {
+    pub(crate) fn root(&self) -> PathBuf {
         self.settings.lock().unwrap().root(&self.default_root)
     }
 
     /// 本文（meta.json）を書き換えてよい録音か。録音中・保存中・作り直し中は不可
     /// （終わるときに本文を丸ごと書き込むので、途中で直すと消える）。
-    fn ensure_editable(&self, id: &str, what: &str) -> Result<(), String> {
+    pub(crate) fn ensure_editable(&self, id: &str, what: &str) -> Result<(), String> {
         let recording = self.active.lock().unwrap().as_ref().map(|a| a.info.id == id).unwrap_or(false);
         if recording || self.busy.lock().unwrap().contains_key(id) {
             return Err(format!("録音中・保存中・作り直しの最中は{what}を変えられません。終わってからお試しください"));
@@ -67,8 +73,8 @@ impl AppState {
 }
 
 /// notate-core のイベントを画面へ流す
-struct TauriSink {
-    app: AppHandle,
+pub(crate) struct TauriSink {
+    pub(crate) app: AppHandle,
 }
 
 impl EventSink for TauriSink {
@@ -193,6 +199,8 @@ fn do_start(app: &AppHandle) -> Result<RecordingInfo, String> {
     let info = RecordingInfo { id: session.id().to_string(), started_ms: now_epoch_ms(), stars: 0 };
     *active = Some(Active { session, info: info.clone() });
     drop(active);
+    // 録音中は AI を動かさない。動いているものがあれば止める
+    crate::ai::cancel_ai_for_recording(app);
     update_tray(app, true);
     show_mini(app);
     let _ = app.emit("recording-started", info.clone());
@@ -263,6 +271,9 @@ struct StateView {
     default_root: String,
     recording: Option<RecordingInfo>,
     busy: HashMap<String, String>,
+    heavy: Option<crate::ai::HeavyView>,
+    diar: crate::ai::DiarInfo,
+    llm_presets: Vec<crate::ai::LlmPreset>,
 }
 
 fn state_view(app: &AppHandle) -> StateView {
@@ -276,6 +287,9 @@ fn state_view(app: &AppHandle) -> StateView {
         settings,
         recording,
         busy,
+        heavy: crate::ai::heavy_view(&st),
+        diar: crate::ai::diar_info(app),
+        llm_presets: crate::ai::llm_presets(),
     }
 }
 
@@ -507,6 +521,10 @@ pub fn run() {
                 edit_lock: Mutex::new(()),
                 shortcuts: Mutex::new((None, None)),
                 toggle_item: Mutex::new(None),
+                heavy: Mutex::new(None),
+                diar_dir: handle.path().app_data_dir()?.join("diar"),
+                downloading: Mutex::new(false),
+                dl_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             });
             allow_root(&handle, &handle.state::<AppState>().root());
 
@@ -573,6 +591,20 @@ pub fn run() {
             pick_folder,
             open_folder,
             show_main_window,
+            crate::ai::start_summary,
+            crate::ai::start_glossary,
+            crate::ai::start_ask,
+            crate::ai::clear_ask,
+            crate::ai::get_ai,
+            crate::ai::render_refs,
+            crate::ai::cancel_ai,
+            crate::ai::get_diar_info,
+            crate::ai::start_diarize,
+            crate::ai::rename_other,
+            crate::ai::clear_diarization,
+            crate::ai::download_diar_models,
+            crate::ai::cancel_download,
+            crate::ai::start_rebuild,
         ])
         .run(tauri::generate_context!())
         .expect("Notate を起動できませんでした");

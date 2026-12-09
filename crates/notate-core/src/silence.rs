@@ -56,7 +56,7 @@ mod tests {
     use crate::transcript::Speaker;
 
     fn l(s: u64, e: u64, sp: Speaker) -> Line {
-        Line { start_ms: s, end_ms: e, speaker: sp, text: "x".into(), star: false, edited: false }
+        Line { start_ms: s, end_ms: e, speaker: sp, text: "x".into(), star: false, edited: false, other_no: None }
     }
 
     #[test]

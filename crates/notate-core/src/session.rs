@@ -192,6 +192,7 @@ impl RecordingSession {
             model: "nano".into(),
             refine: "none".into(),
             stars_ms,
+            other_names: Vec::new(),
             lines,
         };
         library::save_meta(&dir, &meta)?;
@@ -224,6 +225,7 @@ fn live_worker(cfg: Arc<SessionConfig>, rx: std::sync::mpsc::Receiver<AsrJob>) -
                     text,
                     star: false,
                     edited: false,
+                    other_no: None,
                 };
                 cfg.sink.emit(Event::Live(line.clone()));
                 lines.push(line);
@@ -241,15 +243,38 @@ fn live_worker(cfg: Arc<SessionConfig>, rx: std::sync::mpsc::Receiver<AsrJob>) -
 /// 本文を置き換えるので、本人が直した行（`RecordingMeta::edited_count`）があるときは、
 /// 呼ぶ側が先にユーザーへ確認すること（今は録音直後にだけ呼ぶので、直した行はまだ無い）。
 pub fn refine(cfg: &SessionConfig, dir: &Path, meta: &mut RecordingMeta, ranges: &[SegRange]) {
+    refine_with(&*cfg.loader, &cfg.big_model, cfg.final_threads, &cfg.sink, dir, meta, ranges)
+}
+
+/// 保存済みの録音の行から、作り直しの区間を作る（行の時刻がそのまま区間。話者の音声ファイルは `Speaker` で決まる）。
+/// 空の行も区間に含める（作り直しで文字が出る可能性があるため）。
+pub fn ranges_from_lines(meta: &RecordingMeta) -> Vec<SegRange> {
+    let rate = SAMPLE_RATE as u64;
+    meta.lines
+        .iter()
+        .filter(|l| l.end_ms > l.start_ms)
+        .map(|l| SegRange { speaker: l.speaker, start: l.start_ms * rate / 1000, end: l.end_ms * rate / 1000 })
+        .collect()
+}
+
+/// `refine` の本体。録音の直後以外（手動の作り直し）からも呼べるよう、設定ではなく部品を受け取る。
+pub fn refine_with(
+    loader: &dyn ModelLoader,
+    big_model: &str,
+    final_threads: u32,
+    sink: &Arc<dyn EventSink>,
+    dir: &Path,
+    meta: &mut RecordingMeta,
+    ranges: &[SegRange],
+) {
     let id = meta.id.clone();
-    let sink = &cfg.sink;
     if ranges.is_empty() {
         meta.refine = "done".into();
         let _ = library::save_meta(dir, meta);
         return;
     }
     sink.emit(Event::Phase { id: id.clone(), phase: "refining", message: "大きいモデルを読み込んでいます".into() });
-    let mut model = match cfg.loader.load(&cfg.big_model, cfg.final_threads) {
+    let mut model = match loader.load(big_model, final_threads) {
         Ok(m) => m,
         Err(e) => {
             sink.emit(Event::Warning(format!("作り直し用のモデルを読めなかったので、その場の結果のままにします: {e:#}")));
@@ -282,6 +307,7 @@ pub fn refine(cfg: &SessionConfig, dir: &Path, meta: &mut RecordingMeta, ranges:
                 text,
                 star: false,
                 edited: false,
+                other_no: None,
             }),
             Ok(_) => {}
             Err(e) => {
@@ -297,6 +323,8 @@ pub fn refine(cfg: &SessionConfig, dir: &Path, meta: &mut RecordingMeta, ranges:
         sort_lines(&mut lines);
         assign_stars(&mut lines, &meta.stars_ms);
         meta.lines = lines;
+        // 行が入れ替わるので、相手の話者の区別は消える（やり直してもらう）
+        meta.other_names.clear();
         meta.model = "2b".into();
         meta.refine = "done".into();
     }

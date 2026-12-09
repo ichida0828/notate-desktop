@@ -346,7 +346,7 @@ mod tests {
     }
 
     fn meta() -> RecordingMeta {
-        let l = |s: u64, sp: Speaker, t: &str, star: bool| Line { start_ms: s, end_ms: s + 1000, speaker: sp, text: t.into(), star, edited: false };
+        let l = |s: u64, sp: Speaker, t: &str, star: bool| Line { start_ms: s, end_ms: s + 1000, speaker: sp, text: t.into(), star, edited: false, other_no: None };
         RecordingMeta {
             version: 1,
             title: "ミクロ経済学 第３回".into(),
@@ -356,6 +356,7 @@ mod tests {
             model: "2b".into(),
             refine: "done".into(),
             stars_ms: vec![],
+            other_names: Vec::new(),
             lines: vec![
                 l(0, Speaker::Other, "今日は需要と供給の話をします。", false),
                 l(5_000, Speaker::Me, "ｹｲｻﾞｲ学の基礎ですね", true),

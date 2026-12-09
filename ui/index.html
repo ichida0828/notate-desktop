@@ -59,6 +59,7 @@
               <button data-kind="srt">字幕（.srt）</button>
             </div>
           </div>
+          <button id="btn-rebuild" title="大きいモデル（2B）で、この録音の文字起こしを作り直します">2B で作り直す</button>
           <button id="btn-open-folder" title="この録音のフォルダを開く">フォルダを開く</button>
         </div>
       </header>
@@ -75,15 +76,61 @@
       </div>
       <div class="body">
         <section class="col col-text">
+          <div id="spkbar" class="spkbar" hidden></div>
           <div id="starbar" class="starbar" hidden></div>
           <div id="lines" class="lines"></div>
         </section>
         <aside class="col col-notes">
-          <div class="notes-head">
-            <h2>メモ</h2>
-            <button id="btn-note-add" title="メモを足す（Alt+N）。書き始めた時点の再生位置（録音中は経過時間）が時刻になります">＋ メモを足す</button>
+          <div class="tabs" role="tablist" aria-label="メモと AI">
+            <button role="tab" data-tab="notes" class="on">メモ</button>
+            <button role="tab" data-tab="summary">要約</button>
+            <button role="tab" data-tab="ask">質問</button>
+            <button role="tab" data-tab="glossary">用語集</button>
           </div>
-          <div id="notes" class="notes"></div>
+          <div id="pane-notes" class="pane">
+            <div class="notes-head">
+              <h2>メモ</h2>
+              <button id="btn-note-add" title="メモを足す（Alt+N）。書き始めた時点の再生位置（録音中は経過時間）が時刻になります">＋ メモを足す</button>
+            </div>
+            <div id="notes" class="notes"></div>
+          </div>
+          <div id="pane-summary" class="pane" hidden>
+            <div class="notes-head">
+              <h2>要約</h2>
+              <div class="grow"></div>
+              <button id="btn-summary" class="primary">要約を作る</button>
+              <button id="btn-summary-cancel" class="cancel" hidden>中止</button>
+            </div>
+            <div id="summary-status" class="ai-status" hidden></div>
+            <div id="summary-body" class="ai-body md"></div>
+          </div>
+          <div id="pane-ask" class="pane" hidden>
+            <div class="notes-head">
+              <h2>質問</h2>
+              <div class="grow"></div>
+              <button id="btn-ask-clear" title="この録音の会話を消します">会話を消す</button>
+            </div>
+            <div id="ask-log" class="ai-body ask-log"></div>
+            <div id="ask-status" class="ai-status" hidden></div>
+            <div class="ask-form">
+              <textarea id="ask-input" rows="2" placeholder="この録音について質問する（Enter で送信、Shift+Enter で改行）" spellcheck="false"></textarea>
+              <div class="ask-btns">
+                <button id="btn-ask" class="primary">送る</button>
+                <button id="btn-ask-cancel" class="cancel" hidden>中止</button>
+              </div>
+            </div>
+            <div class="ai-note">答えは AI が作るため、人物の取り違えなどの誤りがあります。時刻を押すと本文の該当行で確かめられます。</div>
+          </div>
+          <div id="pane-glossary" class="pane" hidden>
+            <div class="notes-head">
+              <h2>用語集</h2>
+              <div class="grow"></div>
+              <button id="btn-glossary" class="primary">用語集を作る</button>
+              <button id="btn-glossary-cancel" class="cancel" hidden>中止</button>
+            </div>
+            <div id="glossary-status" class="ai-status" hidden></div>
+            <div id="glossary-body" class="ai-body"></div>
+          </div>
         </aside>
       </div>
       <footer id="player" class="player">
@@ -126,9 +173,27 @@
     <label>作り直しのモデル（2B）
       <input id="s-big" type="text" spellcheck="false">
     </label>
+    <label>要約・質問・用語集のモデル
+      <select id="s-llm-preset"></select>
+      <input id="s-llm" type="text" spellcheck="false">
+      <span class="hint">使うときに読み込み、終わったらメモリから下ろします。9B は丁寧ですが遅く、メモリを約 6GB 使います。</span>
+    </label>
     <div class="row two">
       <label>録音中のスレッド数<input id="s-live-threads" type="number" min="1" max="32"></label>
       <label>作り直しのスレッド数<input id="s-final-threads" type="number" min="1" max="32"></label>
+    </div>
+    <div class="row two">
+      <label>AI（要約など）のスレッド数<input id="s-llm-threads" type="number" min="1" max="32"></label>
+      <label>話者の区別のスレッド数<input id="s-diar-threads" type="number" min="1" max="32"></label>
+    </div>
+    <div class="diar-box">
+      <div class="diar-title">話者の区別のモデル</div>
+      <div id="s-diar-status" class="hint"></div>
+      <div class="bar" id="s-diar-bar" hidden><div id="s-diar-fill"></div></div>
+      <div class="row">
+        <button type="button" id="s-diar-dl">話者の区別のモデルをダウンロード</button>
+        <button type="button" id="s-diar-cancel" hidden>中止</button>
+      </div>
     </div>
     <div class="dlg-actions">
       <button type="button" id="s-cancel">キャンセル</button>
@@ -137,7 +202,19 @@
   </form>
 </dialog>
 
+<dialog id="dlg-confirm" class="dlg dlg-small">
+  <form method="dialog" id="confirm-form">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text" class="confirm-text"></p>
+    <div class="dlg-actions">
+      <button type="button" id="confirm-cancel">キャンセル</button>
+      <button type="submit" id="confirm-ok" class="primary">OK</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="toasts" class="toasts" aria-live="polite"></div>
 <script src="app.js"></script>
+<script src="ai.js"></script>
 </body>
 </html>

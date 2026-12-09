@@ -38,6 +38,9 @@ pub struct Line {
     /// 本人が直した行（作り直しで消えるので、作り直す前に確認が要る）
     #[serde(default, skip_serializing_if = "is_false")]
     pub edited: bool,
+    /// 相手の話者の区別をかけたときの番号（1 始まり。「相手1」「相手2」…）。区別していなければ None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_no: Option<u32>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -64,7 +67,15 @@ pub struct RecordingMeta {
     /// ショートカットで付けた★の時刻（ミリ秒）
     #[serde(default)]
     pub stars_ms: Vec<u64>,
+    /// 相手の話者に付けた名前（添字 0 が「相手1」）。空の項目は既定の「相手N」。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_names: Vec<String>,
     pub lines: Vec<Line>,
+}
+
+/// 相手 N の既定名
+pub fn default_other_name(no: u32) -> String {
+    format!("相手{no}")
 }
 
 impl RecordingMeta {
@@ -76,6 +87,55 @@ impl RecordingMeta {
     /// 本人が直した行の数
     pub fn edited_count(&self) -> usize {
         self.lines.iter().filter(|l| l.edited).count()
+    }
+
+    /// 行の話者の表示名。自分は「自分」、相手は区別済みなら付けた名前（無ければ「相手N」）、未区別なら「相手」。
+    pub fn line_label(&self, line: &Line) -> String {
+        match (line.speaker, line.other_no) {
+            (Speaker::Me, _) => Speaker::Me.label().to_string(),
+            (Speaker::Other, None) => Speaker::Other.label().to_string(),
+            (Speaker::Other, Some(n)) => self.other_name(n),
+        }
+    }
+
+    /// 相手 N（1 始まり）の名前
+    pub fn other_name(&self, no: u32) -> String {
+        self.other_names
+            .get(no.saturating_sub(1) as usize)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| default_other_name(no))
+    }
+
+    /// 話者の区別をした相手の人数（番号の最大）。していなければ 0。
+    pub fn other_count(&self) -> u32 {
+        self.lines.iter().filter_map(|l| l.other_no).max().unwrap_or(0)
+    }
+
+    /// 相手 N の名前を付け替える。空なら既定名に戻す。番号が範囲外なら false。
+    pub fn rename_other(&mut self, no: u32, name: &str) -> bool {
+        if no == 0 || no > self.other_count() {
+            return false;
+        }
+        let i = (no - 1) as usize;
+        while self.other_names.len() <= i {
+            self.other_names.push(String::new());
+        }
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.other_names[i] = if name == default_other_name(no) { String::new() } else { name };
+        while self.other_names.last().map_or(false, |s| s.is_empty()) {
+            self.other_names.pop();
+        }
+        true
+    }
+
+    /// 話者の区別の結果を消す（作り直しで行が入れ替わるとき）
+    pub fn clear_other_split(&mut self) {
+        for l in &mut self.lines {
+            l.other_no = None;
+        }
+        self.other_names.clear();
     }
 
     /// 開始日時の短い形（`YYYY-MM-DD HH:MM`）
@@ -140,14 +200,14 @@ pub fn assign_stars(lines: &mut [Line], stars_ms: &[u64]) {
 }
 
 /// transcript.md を組み立てる。各行は `[mm:ss] 自分: 本文`、★の行は末尾に ` ★`。
-pub fn build_transcript_md(title: &str, lines: &[Line]) -> String {
+pub fn build_transcript_md(title: &str, lines: &[Line], label: &dyn Fn(&Line) -> String) -> String {
     let mut out = format!("# {title}\n\n");
     for l in lines {
         let text = l.text.trim();
         if text.is_empty() {
             continue;
         }
-        out.push_str(&format!("[{}] {}: {}", format_timestamp(l.start_ms), l.speaker.label(), text));
+        out.push_str(&format!("[{}] {}: {}", format_timestamp(l.start_ms), label(l), text));
         if l.star {
             out.push_str(" ★");
         }
@@ -161,7 +221,7 @@ mod tests {
     use super::*;
 
     fn line(start: u64, end: u64, sp: Speaker, text: &str) -> Line {
-        Line { start_ms: start, end_ms: end, speaker: sp, text: text.into(), star: false, edited: false }
+        Line { start_ms: start, end_ms: end, speaker: sp, text: text.into(), star: false, edited: false, other_no: None }
     }
 
     #[test]
@@ -175,14 +235,14 @@ mod tests {
     fn 行の形は_時刻_話者_本文() {
         let mut lines = vec![line(1_000, 3_000, Speaker::Me, "こんにちは。"), line(62_000, 70_000, Speaker::Other, "はい、聞こえます。")];
         lines[1].star = true;
-        let md = build_transcript_md("2026-12-09 19:30", &lines);
+        let md = build_transcript_md("2026-12-09 19:30", &lines, &|l: &Line| l.speaker.label().to_string());
         assert_eq!(md, "# 2026-12-09 19:30\n\n[00:01] 自分: こんにちは。\n[01:02] 相手: はい、聞こえます。 ★\n");
     }
 
     #[test]
     fn 空の行は出さない() {
         let lines = vec![line(0, 100, Speaker::Me, "  "), line(200, 300, Speaker::Me, "あ")];
-        let md = build_transcript_md("t", &lines);
+        let md = build_transcript_md("t", &lines, &|l: &Line| l.speaker.label().to_string());
         assert_eq!(md.lines().filter(|l| l.starts_with('[')).count(), 1);
     }
 
@@ -229,6 +289,7 @@ mod tests {
             model: "nano".into(),
             refine: "none".into(),
             stars_ms: vec![500],
+            other_names: Vec::new(),
             lines: vec![line(0, 1000, Speaker::Other, "テスト")],
         };
         let s = serde_json::to_string(&meta).unwrap();

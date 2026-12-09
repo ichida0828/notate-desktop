@@ -58,7 +58,7 @@ pub fn markdown(meta: &RecordingMeta, notes: &[Note]) -> String {
         out.push_str("（文字起こしはありません）\n\n");
     }
     for l in &lines {
-        out.push_str(&format!("**[{}]** {}: {}", format_timestamp(l.start_ms), l.speaker.label(), l.text.trim().replace('\n', " ")));
+        out.push_str(&format!("**[{}]** {}: {}", format_timestamp(l.start_ms), meta.line_label(l), l.text.trim().replace('\n', " ")));
         if l.star {
             out.push_str(" ★");
         }
@@ -68,7 +68,7 @@ pub fn markdown(meta: &RecordingMeta, notes: &[Note]) -> String {
     if !stars.is_empty() {
         out.push_str("## ★\n\n");
         for l in stars {
-            out.push_str(&format!("- [{}] {}: {}\n", format_timestamp(l.start_ms), l.speaker.label(), l.text.trim().replace('\n', " ")));
+            out.push_str(&format!("- [{}] {}: {}\n", format_timestamp(l.start_ms), meta.line_label(l), l.text.trim().replace('\n', " ")));
         }
         out.push('\n');
     }
@@ -86,7 +86,7 @@ pub fn markdown(meta: &RecordingMeta, notes: &[Note]) -> String {
 pub fn plain_text(meta: &RecordingMeta, notes: &[Note]) -> String {
     let mut out = format!("{}\n\n", meta.display_title());
     for l in meta.lines.iter().filter(|l| !l.text.trim().is_empty()) {
-        out.push_str(&format!("[{}] {}: {}", format_timestamp(l.start_ms), l.speaker.label(), l.text.trim().replace('\n', " ")));
+        out.push_str(&format!("[{}] {}: {}", format_timestamp(l.start_ms), meta.line_label(l), l.text.trim().replace('\n', " ")));
         if l.star {
             out.push_str(" ★");
         }
@@ -118,7 +118,7 @@ pub fn srt(meta: &RecordingMeta) -> String {
             "{n}\n{} --> {}\n{}: {}\n\n",
             srt_time(l.start_ms),
             srt_time(end),
-            l.speaker.label(),
+            meta.line_label(l),
             l.text.trim().replace(['\r', '\n'], " ")
         ));
     }
@@ -143,7 +143,7 @@ mod tests {
     use crate::transcript::{Line, Speaker};
 
     fn meta() -> RecordingMeta {
-        let l = |s: u64, e: u64, sp: Speaker, t: &str, star: bool| Line { start_ms: s, end_ms: e, speaker: sp, text: t.into(), star, edited: false };
+        let l = |s: u64, e: u64, sp: Speaker, t: &str, star: bool| Line { start_ms: s, end_ms: e, speaker: sp, text: t.into(), star, edited: false, other_no: None };
         RecordingMeta {
             version: 1,
             title: "第3回: 需要と供給".into(),
@@ -153,6 +153,7 @@ mod tests {
             model: "2b".into(),
             refine: "done".into(),
             stars_ms: vec![],
+            other_names: Vec::new(),
             lines: vec![
                 l(1_000, 3_500, Speaker::Me, "こんにちは。", false),
                 l(62_000, 70_250, Speaker::Other, "はい、聞こえます。", true),

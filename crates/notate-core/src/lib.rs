@@ -4,8 +4,11 @@ pub mod aec;
 pub mod asr;
 #[cfg(windows)]
 pub mod capture;
+pub mod diarize;
+pub mod download;
 pub mod export;
 pub mod library;
+pub mod llm;
 pub mod notes;
 pub mod resample;
 pub mod search;

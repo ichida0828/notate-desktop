@@ -15,6 +15,11 @@ name = "transcribe-file"
 path = "src/bin/transcribe-file.rs"
 test = false
 
+[[bin]]
+name = "ai-check"
+path = "src/bin/ai-check.rs"
+test = false
+
 [dependencies]
 notate-core = { path = "../notate-core" }
 anyhow = "1"

@@ -1,5 +1,8 @@
 //! CrispASR（C の文字起こしライブラリ）を `Transcriber` として使えるようにする。
 //! 実行には crispasr.dll などが要る（ビルド時に出力フォルダへコピーする）。
+pub mod chat;
+pub mod diar;
+
 use notate_core::asr::{ModelLoader, Transcriber, MIN_SAMPLES};
 use anyhow::Result;
 use anyhow::{anyhow, bail};

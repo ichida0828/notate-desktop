@@ -29,6 +29,27 @@ pub struct Settings {
     pub skip_silence: bool,
     /// 再生の速さ（0.75〜2.0）
     pub playback_rate: f32,
+    /// 要約・質問・用語集に使う言語モデル（gguf のパス）。既定は Qwen3.5-9B
+    pub llm_model: String,
+    /// 言語モデルのスレッド数
+    pub llm_threads: u32,
+    /// 言語モデルの文脈の長さ（トークン）
+    pub llm_ctx: u32,
+    /// 話者の区別のスレッド数
+    pub diar_threads: u32,
+}
+
+/// 言語モデルの候補（表示名, ファイル名）。置き場所は `%USERPROFILE%\models\llm\`。
+pub const LLM_PRESETS: [(&str, &str); 3] = [
+    ("Qwen3.5-9B（本命・遅いが丁寧）", "Qwen3.5-9B-Q4_K_M.gguf"),
+    ("Qwen3.5-4B（予備・速い）", "Qwen3.5-4B-Q4_K_M.gguf"),
+    ("LFM2.5-1.2B-JP（軽い予備）", "LFM2.5-1.2B-JP-202606-Q4_K_M.gguf"),
+];
+
+/// 言語モデルの候補のパス
+pub fn llm_preset_path(file: &str) -> String {
+    let home = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
+    format!("{home}\\models\\llm\\{file}")
 }
 
 impl Default for Settings {
@@ -46,6 +67,10 @@ impl Default for Settings {
             mic_device_name: String::new(),
             skip_silence: false,
             playback_rate: 1.0,
+            llm_model: llm_preset_path(LLM_PRESETS[0].1),
+            llm_threads: 6,
+            llm_ctx: 16384,
+            diar_threads: 6,
         }
     }
 }
@@ -97,6 +122,21 @@ mod tests {
         assert_eq!(s.shortcut_star, "Ctrl+Alt+B");
         assert!(s.nano_model.ends_with("cohere-transcribe-2-nano-q8_0.gguf"));
         assert!(s.big_model.ends_with("cohere-transcribe-2-q5_k.gguf"));
+    }
+
+    #[test]
+    fn 言語モデルの既定は9bで_候補は3つ() {
+        let s = Settings::default();
+        assert!(s.llm_model.ends_with("models\\llm\\Qwen3.5-9B-Q4_K_M.gguf"));
+        assert_eq!((s.llm_threads, s.llm_ctx), (6, 16384));
+        assert_eq!(LLM_PRESETS.len(), 3);
+        // 古い設定（言語モデルの項目なし）も読めて既定になる
+        let dir = std::env::temp_dir().join(format!("notate-set-llm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("settings.json");
+        std::fs::write(&p, "{\"root_dir\": \"D:\\\\録音\"}").unwrap();
+        assert_eq!(Settings::load(&p).llm_model, s.llm_model);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
