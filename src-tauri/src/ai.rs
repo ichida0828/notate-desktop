@@ -56,6 +56,8 @@ fn kind_label(kind: &str) -> &'static str {
         "diarize" => "話者の区別",
         "rebuild" => "作り直し",
         "import" => "取り込み",
+        "folder_ask" => "フォルダへの質問",
+        "folder_summary" => "フォルダのまとめ",
         _ => "処理",
     }
 }
@@ -139,7 +141,7 @@ pub fn cancel_ai(app: AppHandle) {
 // ---------------------------------------------------------------- 言語モデルの処理（要約・質問・用語集）
 
 /// 言語モデルを読み込み、`work` を動かして、終わったらモデルを下ろす。別スレッドで動く。
-fn spawn_llm<F>(app: &AppHandle, id: String, kind: &'static str, abort: Arc<AtomicBool>, work: F)
+pub(crate) fn spawn_llm<F>(app: &AppHandle, id: String, kind: &'static str, abort: Arc<AtomicBool>, work: F)
 where
     F: FnOnce(&mut Gen, &AppHandle, &str) -> Result<serde_json::Value, anyhow::Error> + Send + 'static,
 {
@@ -160,15 +162,15 @@ where
 }
 
 /// 流れてくる文字を、間引いて画面へ送る道具
-struct Throttle {
+pub(crate) struct Throttle {
     last: Instant,
 }
 
 impl Throttle {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Throttle { last: Instant::now() - Duration::from_secs(1) }
     }
-    fn due(&mut self) -> bool {
+    pub(crate) fn due(&mut self) -> bool {
         if self.last.elapsed() >= Duration::from_millis(80) {
             self.last = Instant::now();
             true
@@ -178,7 +180,7 @@ impl Throttle {
     }
 }
 
-fn emit_stream(app: &AppHandle, id: &str, kind: &str, text: &str) {
+pub(crate) fn emit_stream(app: &AppHandle, id: &str, kind: &str, text: &str) {
     let _ = app.emit("ai-stream", json!({ "id": id, "kind": kind, "text": text }));
 }
 
@@ -191,7 +193,7 @@ fn rec_dir(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn check_llm_model(app: &AppHandle) -> Result<(), String> {
+pub(crate) fn check_llm_model(app: &AppHandle) -> Result<(), String> {
     let p = app.state::<AppState>().settings.lock().unwrap().llm_model.clone();
     if !std::path::Path::new(&p).is_file() {
         return Err(format!("言語モデルが見つかりません: {p}\n設定の「要約・質問のモデル」で選んでください"));
@@ -530,6 +532,7 @@ pub fn start_rebuild(app: AppHandle, id: String, confirmed: bool) -> Result<(), 
         let sink: Arc<dyn EventSink> = Arc::new(TauriSink { app: app2.clone() });
         let r = (|| -> Result<serde_json::Value, anyhow::Error> {
             let mut meta = library::load_meta(&dir)?;
+            meta.id = id.clone(); // フォルダへ移した録音は、meta.json の id が古いことがある
             let ranges = session::ranges_from_lines(&meta);
             if ranges.is_empty() {
                 anyhow::bail!("作り直す区間がありません");

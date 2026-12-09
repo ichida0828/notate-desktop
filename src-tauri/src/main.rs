@@ -4,6 +4,7 @@
 mod ai;
 mod app;
 mod attach;
+mod folders;
 
 fn main() {
     app::run();

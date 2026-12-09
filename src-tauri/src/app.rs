@@ -61,6 +61,10 @@ pub struct AppState {
     pub(crate) diar_dir: PathBuf,
     pub(crate) downloading: Mutex<bool>,
     pub(crate) dl_cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// 今開いているフォルダ（保存先ルートからの相対パス。空ならルート）。新しい録音はここに入る
+    pub(crate) current_folder: Mutex<String>,
+    /// フォルダの索引（`.notate/index.json`）の更新が重ならないようにする
+    pub(crate) index_lock: Mutex<()>,
 }
 
 impl AppState {
@@ -181,8 +185,14 @@ fn do_start(app: &AppHandle) -> Result<RecordingInfo, String> {
     let settings = st.settings.lock().unwrap().clone();
     let root = settings.root(&st.default_root);
     allow_root(app, &root);
+    // 今開いているフォルダに入れる（消えていたらルート）
+    let folder = {
+        let f = st.current_folder.lock().unwrap().clone();
+        if notate_core::folders::folder_exists(&root, &f) { f } else { String::new() }
+    };
     let cfg = SessionConfig {
         root,
+        folder,
         nano_model: settings.nano_model.clone(),
         big_model: settings.big_model.clone(),
         live_threads: settings.live_threads,
@@ -386,8 +396,8 @@ fn save_notes(app: AppHandle, id: String, notes: Vec<Note>) -> Result<Vec<Note>,
 
 /// 全録音から探す
 #[tauri::command]
-fn search_all(app: AppHandle, query: String) -> Vec<RecordingHits> {
-    search::search_all(&app.state::<AppState>().root(), &query, 30, 100)
+fn search_all(app: AppHandle, folder: String, query: String) -> Vec<RecordingHits> {
+    search::search_all(&app.state::<AppState>().root(), &folder, &query, 30, 100)
 }
 
 /// 1 つの録音の中を探す（行は全文を返す）
@@ -550,6 +560,8 @@ pub fn run() {
                 diar_dir: handle.path().app_data_dir()?.join("diar"),
                 downloading: Mutex::new(false),
                 dl_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                current_folder: Mutex::new(String::new()),
+                index_lock: Mutex::new(()),
             });
             allow_root(&handle, &handle.state::<AppState>().root());
 
@@ -641,6 +653,17 @@ pub fn run() {
             crate::attach::snip_image,
             crate::attach::snip_finish,
             crate::attach::import_media,
+            crate::folders::list_folders,
+            crate::folders::create_folder,
+            crate::folders::rename_folder,
+            crate::folders::delete_folder,
+            crate::folders::move_recording,
+            crate::folders::set_current_folder,
+            crate::folders::get_folder_info,
+            crate::folders::get_folder_ai,
+            crate::folders::start_folder_ask,
+            crate::folders::clear_folder_ask,
+            crate::folders::start_folder_summary,
         ])
         .run(tauri::generate_context!())
         .expect("Notate を起動できませんでした");

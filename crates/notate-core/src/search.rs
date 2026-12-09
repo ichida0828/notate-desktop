@@ -283,13 +283,13 @@ pub fn search_meta_with(
     (hits, total)
 }
 
-/// 保存先の全録音（新しい順）を探す。当たりのある録音だけ返す。
-pub fn search_all(root: &Path, query: &str, max_per_recording: usize, max_recordings: usize) -> Vec<RecordingHits> {
+/// フォルダ `folder`（空なら保存先の全体）とその下の録音（新しい順）を探す。当たりのある録音だけ返す。
+pub fn search_all(root: &Path, folder: &str, query: &str, max_per_recording: usize, max_recordings: usize) -> Vec<RecordingHits> {
     let mut out = Vec::new();
     if parse_query(query).is_empty() {
         return out;
     }
-    for s in library::list(root) {
+    for s in library::list_in(root, folder) {
         let Ok(dir) = library::recording_dir(root, &s.id) else { continue };
         let Ok(meta) = library::load_meta(&dir) else { continue };
         let notes = notes::load_notes(&dir).unwrap_or_default();
@@ -425,15 +425,36 @@ mod tests {
             library::save_meta(&dir, &m).unwrap();
         }
         notes::save_notes(&r.join("2026-12-08_1000"), &[Note { ms: 3_000, text: "ケイザイ学の復習".into() }]).unwrap();
-        let res = search_all(&r, "けいざい", 10, 10);
+        let res = search_all(&r, "", "けいざい", 10, 10);
         assert_eq!(res.len(), 2);
         assert_eq!(res[0].id, "2026-12-09_1930"); // 新しい順
         assert_eq!(res[0].hits.len(), 1); // 半角カナの行
         assert_eq!(res[1].hits.len(), 2);
         assert_eq!(res[1].hits.iter().filter(|h| h.kind == "note").count(), 1); // メモのカタカナにも当たる
-        assert_eq!(search_all(&r, "経済", 10, 10).len(), 1); // 題名に当たるのは題名を付けた録音だけ
+        assert_eq!(search_all(&r, "", "経済", 10, 10).len(), 1); // 題名に当たるのは題名を付けた録音だけ
         assert_eq!(res[1].title, "2026-12-08 10:00");
-        assert!(search_all(&r, "  ", 10, 10).is_empty());
+        assert!(search_all(&r, "", "  ", 10, 10).is_empty());
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn 検索はフォルダ_とその下_に絞れる() {
+        let r = std::env::temp_dir().join(format!("notate-search-f-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&r);
+        for id in ["2026-12-08_1000", "授業/2026-12-09_1930", "授業/経済/2026-12-10_0900", "会議/2026-12-11_1300"] {
+            let dir = r.join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut m = meta();
+            m.id = id.into();
+            m.started_at = format!("{} 10:00:00", &id[id.len() - 15..id.len() - 5]);
+            library::save_meta(&dir, &m).unwrap();
+        }
+        let ids = |folder: &str| search_all(&r, folder, "経済", 10, 10).into_iter().map(|h| h.id).collect::<Vec<_>>();
+        assert_eq!(ids("").len(), 4);
+        assert_eq!(ids("授業"), vec!["授業/経済/2026-12-10_0900", "授業/2026-12-09_1930"]);
+        assert_eq!(ids("授業/経済"), vec!["授業/経済/2026-12-10_0900"]);
+        assert_eq!(ids("会議"), vec!["会議/2026-12-11_1300"]);
+        assert!(ids("ない").is_empty());
         let _ = std::fs::remove_dir_all(&r);
     }
 

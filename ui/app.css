@@ -288,3 +288,30 @@ mark { background: var(--blue-soft); color: var(--blue); font-weight: 600; borde
 .image-cap { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; color: var(--sub); }
 .drop-hint { position: fixed; inset: 12px; border: 3px dashed var(--blue); border-radius: 16px; background: rgba(59, 130, 246, 0.12); display: flex; align-items: center; justify-content: center; font-size: 18px; color: var(--blue); z-index: 60; pointer-events: none; }
 .drop-hint[hidden] { display: none; }
+/* フォルダ（段階 4） */
+.folders { padding: 0 8px 6px; border-bottom: 1px solid var(--line); }
+.folders-head { display: flex; align-items: center; gap: 4px; padding: 2px 8px 4px; }
+.folders-title { font-size: 12px; font-weight: 600; color: var(--sub); }
+.mini-btn { padding: 1px 7px; font-size: 11.5px; border-radius: 6px; }
+.mini-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.folder-tree { max-height: 190px; overflow-y: auto; padding-bottom: 2px; }
+.fnode { display: flex; align-items: center; gap: 2px; border-radius: 8px; padding-right: 6px; }
+.fnode:hover { background: var(--hover); }
+.fnode.selected { background: var(--blue-soft); }
+.fnode.selected .fname { color: var(--blue); font-weight: 600; }
+.fnode.drop-over { outline: 2px solid var(--blue); outline-offset: -2px; background: var(--blue-soft); }
+.ftoggle { border: none; background: transparent; width: 18px; padding: 0; color: var(--sub); font-size: 11px; line-height: 24px; }
+.ftoggle:disabled { visibility: hidden; }
+.ftoggle:hover { background: transparent; color: var(--ink); }
+.fname { flex: 1; text-align: left; border: none; background: transparent; padding: 3px 4px; }
+.fname:hover { background: transparent; }
+.fcount { color: var(--faint); font-size: 11.5px; }
+.item-folder { color: var(--sub); max-width: 9em; }
+.item-folder::before { content: "▸ "; color: var(--faint); }
+.menu-folders { max-height: 320px; overflow-y: auto; min-width: 220px; }
+.menu-folders button:disabled { color: var(--faint); cursor: default; }
+body.dragging { user-select: none; cursor: grabbing; }
+.drag-ghost { position: fixed; z-index: 100; pointer-events: none; background: var(--panel); border: 1px solid var(--blue); border-radius: 8px; padding: 3px 10px; font-size: 12.5px; box-shadow: var(--shadow); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fv-body { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; max-width: 900px; margin: 0 auto; }
+.fv-body .tabs { margin: 0 28px; padding-left: 0; }
+.fv-body .pane { padding: 0 12px; }

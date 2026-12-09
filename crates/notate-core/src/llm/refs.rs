@@ -14,7 +14,7 @@ pub struct Piece {
 }
 
 /// 時刻の文字列 `12:30` / `1:02:03` をミリ秒に
-fn parse_stamp(s: &str) -> Option<u64> {
+pub(crate) fn parse_stamp(s: &str) -> Option<u64> {
     let nums: Option<Vec<u64>> = s.split(':').map(|p| if p.is_empty() || p.len() > 3 { None } else { p.parse().ok() }).collect();
     let nums = nums?;
     let secs = match nums.as_slice() {

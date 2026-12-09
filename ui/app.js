@@ -30,6 +30,8 @@ const S = {
   diarN: 0, // 話者の区別の人数（0 = 自動）
   spkEditing: 0, // 名前を付け替え中の相手の番号（0 = なし）
   attach: { id: null, items: [] }, // 選んでいる録音の添付（get_attachments の結果）
+  folder: '', // 今開いているフォルダ（保存先ルートからの相対パス。空 = すべて）。一覧・検索・新しい録音の入れ先
+  folderView: false, // フォルダの画面（質問・まとめ）を出している（folder.js）
 };
 
 // ---------------------------------------------------------------- 整形
@@ -118,12 +120,12 @@ function renderList() {
   box.textContent = '';
   const rec = S.recording;
   if (rec) box.appendChild(listItem({ id: rec.id, live: true }));
-  const rows = S.recordings.filter((r) => !(rec && r.id === rec.id));
+  const rows = S.recordings.filter((r) => !(rec && r.id === rec.id) && inFolder(r.id, S.folder));
   for (const r of rows) box.appendChild(listItem(r));
   if (!rec && rows.length === 0) {
     const d = document.createElement('div');
     d.className = 'list-empty';
-    d.textContent = 'まだ録音がありません';
+    d.textContent = S.folder ? 'このフォルダには録音がありません' : 'まだ録音がありません';
     box.appendChild(d);
   }
 }
@@ -135,9 +137,13 @@ function tag(text, cls = '') {
   return s;
 }
 
+// id（ルートからの相対パス）が folder（とその下）に入っているか。folder が空ならすべて
+const inFolder = (id, folder) => !folder || id === folder || id.startsWith(folder + '/');
+
 function listItem(r) {
   const b = document.createElement('button');
-  b.className = 'item' + (S.selected === r.id ? ' selected' : '');
+  b.className = 'item' + (S.selected === r.id && !S.folderView ? ' selected' : '');
+  if (!r.live) b.dataset.rid = r.id; // フォルダへのドラッグ移動（folder.js）
   b.setAttribute('role', 'option');
   const t1 = document.createElement('div');
   t1.className = 't1';
@@ -155,6 +161,14 @@ function listItem(r) {
       const d = document.createElement('span');
       d.textContent = fmtDate(r.started_at);
       t2.appendChild(d);
+    }
+    // 開いているフォルダより深いところにある録音は、その場所を出す
+    if (r.folder && r.folder !== S.folder) {
+      const f = document.createElement('span');
+      f.className = 'item-folder ellip';
+      f.textContent = S.folder ? r.folder.slice(S.folder.length + 1) : r.folder;
+      f.title = r.folder;
+      t2.appendChild(f);
     }
     const dur = document.createElement('span');
     dur.textContent = fmtDur(r.duration_ms);
@@ -187,6 +201,7 @@ async function refreshList() {
   } catch (e) {
     toast(String(e));
   }
+  await refreshFolders(); // folder.js: フォルダの木
   renderList();
   if (S.search.query) runSearch();
 }
@@ -202,7 +217,7 @@ async function runSearch() {
     return;
   }
   try {
-    const groups = await invoke('search_all', { query: q });
+    const groups = await invoke('search_all', { folder: S.folder, query: q });
     if (seq !== S.search.seq) return; // 古い結果は捨てる
     S.search.groups = groups;
   } catch (e) {
@@ -297,6 +312,7 @@ async function select(id) {
   cancelEditSilently();
   closeFind();
   S.selected = id;
+  S.folderView = false;
   S.view = null;
   S.activeLine = -1;
   const audio = $('audio');
@@ -335,6 +351,7 @@ async function select(id) {
 }
 
 function renderDetail() {
+  if (renderFolderPane()) return; // フォルダの画面（folder.js）を出しているときは、録音の画面は出さない
   const id = S.selected;
   const isLive = !!(S.recording && S.recording.id === id);
   const finishingNoMeta = !S.view && !!S.busy[id];
@@ -366,6 +383,7 @@ function renderDetail() {
   $('btn-title').hidden = !canEdit() || S.titleEditing;
   $('player').hidden = !S.view;
   $('btn-rebuild').hidden = !S.view || !!S.busy[id];
+  $('btn-move').hidden = !S.view || !!S.busy[id];
   const why = aiReason();
   $('btn-rebuild').disabled = !!why;
   $('btn-rebuild').title = why || '大きいモデル（2B）で、この録音の文字起こしを作り直します';
@@ -1098,6 +1116,7 @@ listen('recording-started', async (ev) => {
   cancelEditSilently();
   closeFind();
   S.recording = ev.payload;
+  S.folderView = false;
   S.live = [];
   applyRecordingState();
   S.selected = ev.payload.id;

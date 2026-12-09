@@ -3,9 +3,10 @@
 
 use super::ChatMessage;
 use crate::transcript::{format_timestamp, Line, RecordingMeta};
+use serde::{Deserialize, Serialize};
 
 /// 指示文に渡す本文の 1 行
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PromptLine {
     pub start_ms: u64,
     /// 話者の表示名（自分・相手・山田さん など）

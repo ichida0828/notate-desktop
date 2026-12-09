@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 /// 一覧に出す 1 件
 #[derive(Debug, Clone, Serialize)]
 pub struct RecordingSummary {
+    /// ルートからの相対パス（`/` 区切り。ルート直下なら録音のフォルダ名だけ）
     pub id: String,
+    /// 入っているフォルダ（ルートは空）
+    pub folder: String,
     /// 付けた題名（無ければ空）
     pub title: String,
     pub edited_count: usize,
@@ -25,26 +28,33 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// 録音（またはフォルダ）の id → 絶対パス。id は `/` 区切りの相対パスで、各部分がフォルダ名として正しいものだけ通す。
 pub fn recording_dir(root: &Path, id: &str) -> Result<PathBuf> {
-    if !valid_id(id) {
-        bail!("録音の名前が正しくありません: {id}");
+    if id.is_empty() {
+        bail!("録音の名前が正しくありません");
     }
-    Ok(root.join(id))
+    crate::folders::rel_dir(root, id).map_err(|_| anyhow!("録音の名前が正しくありません: {id}"))
 }
 
 /// 新しい録音フォルダを作る。同じ分に 2 回目なら `_2`、`_3` … を付ける。
 pub fn create_recording_dir(root: &Path, now: chrono::NaiveDateTime) -> Result<(String, PathBuf)> {
-    std::fs::create_dir_all(root).with_context(|| format!("{} を作れません", root.display()))?;
+    create_recording_dir_in(root, "", now)
+}
+
+/// フォルダ `folder`（ルートからの相対パス。空ならルート直下）の中に新しい録音フォルダを作る。id はルートからの相対パス。
+pub fn create_recording_dir_in(root: &Path, folder: &str, now: chrono::NaiveDateTime) -> Result<(String, PathBuf)> {
+    let parent = crate::folders::rel_dir(root, folder)?;
+    std::fs::create_dir_all(&parent).with_context(|| format!("{} を作れません", parent.display()))?;
     let base = now.format("%Y-%m-%d_%H%M").to_string();
-    let mut id = base.clone();
+    let mut leaf = base.clone();
     let mut n = 2;
-    while root.join(&id).exists() {
-        id = format!("{base}_{n}");
+    while parent.join(&leaf).exists() {
+        leaf = format!("{base}_{n}");
         n += 1;
     }
-    let dir = root.join(&id);
+    let dir = parent.join(&leaf);
     std::fs::create_dir(&dir)?;
-    Ok((id, dir))
+    Ok((crate::folders::join_rel(folder, &leaf), dir))
 }
 
 /// meta.json と transcript.md を書く（一度別名に書いてから置き換える）
@@ -82,33 +92,48 @@ pub fn load_meta(dir: &Path) -> Result<RecordingMeta> {
     Ok(serde_json::from_str(s.trim_start_matches('\u{feff}'))?)
 }
 
-/// 新しい順の一覧。meta.json の無いフォルダは飛ばす。
+/// 保存先の全録音の一覧（サブフォルダの中も含む）。新しい順。meta.json の無いフォルダは飛ばす。
 pub fn list(root: &Path) -> Vec<RecordingSummary> {
-    let Ok(rd) = std::fs::read_dir(root) else { return Vec::new() };
-    let mut out: Vec<RecordingSummary> = rd
-        .filter_map(|e| e.ok())
-        .filter(|e| e.path().is_dir())
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if !valid_id(&name) {
-                return None;
-            }
-            let m = load_meta(&e.path()).ok()?;
-            Some(RecordingSummary {
-                id: name,
-                title: m.title.trim().to_string(),
-                edited_count: m.edited_count(),
-                started_at: m.started_at.clone(),
-                duration_ms: m.duration_ms,
-                star_count: m.star_count(),
-                line_count: m.lines.iter().filter(|l| !l.text.trim().is_empty()).count(),
-                model: m.model.clone(),
-                refine: m.refine.clone(),
-            })
-        })
-        .collect();
-    out.sort_by(|a, b| b.id.cmp(&a.id));
+    list_in(root, "")
+}
+
+/// フォルダ `folder`（とその下）の録音の一覧。新しい順（録音のフォルダ名＝日時の降順）。
+pub fn list_in(root: &Path, folder: &str) -> Vec<RecordingSummary> {
+    let Ok(base) = crate::folders::rel_dir(root, folder) else { return Vec::new() };
+    let mut out = Vec::new();
+    walk(&base, folder, 0, &mut out);
+    out.sort_by(|a, b| crate::folders::leaf_of(&b.id).cmp(crate::folders::leaf_of(&a.id)).then(b.id.cmp(&a.id)));
     out
+}
+
+fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<RecordingSummary>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.filter_map(|e| e.ok()).filter(|e| e.path().is_dir()) {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !crate::folders::valid_folder_name(&name) {
+            continue;
+        }
+        let path = e.path();
+        let id = crate::folders::join_rel(rel, &name);
+        if crate::folders::is_recording_dir(&path) {
+            if let Ok(m) = load_meta(&path) {
+                out.push(RecordingSummary {
+                    id,
+                    folder: rel.to_string(),
+                    title: m.title.trim().to_string(),
+                    edited_count: m.edited_count(),
+                    started_at: m.started_at.clone(),
+                    duration_ms: m.duration_ms,
+                    star_count: m.star_count(),
+                    line_count: m.lines.iter().filter(|l| !l.text.trim().is_empty()).count(),
+                    model: m.model.clone(),
+                    refine: m.refine.clone(),
+                });
+            }
+        } else if depth < 8 {
+            walk(&path, &id, depth + 1, out);
+        }
+    }
 }
 
 /// 行の★を付け外しして保存する
@@ -222,6 +247,25 @@ mod tests {
         assert_eq!(a, "2026-12-09_1930");
         assert_eq!(b, "2026-12-09_1930_2");
         assert!(dir_b.is_dir());
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    #[test]
+    fn フォルダの中にも録音のフォルダを作れる_id_はルートからの相対パス() {
+        let r = root("create-in");
+        let t = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap().and_hms_opt(19, 30, 5).unwrap();
+        crate::folders::create_folder(&r, "", "授業").ok(); // ルートがまだ無くても作れる
+        let (a, dir_a) = create_recording_dir_in(&r, "", t).unwrap();
+        let (b, dir_b) = create_recording_dir_in(&r, "授業", t).unwrap();
+        let (c, _) = create_recording_dir_in(&r, "授業", t).unwrap();
+        assert_eq!((a.as_str(), b.as_str(), c.as_str()), ("2026-12-09_1930", "授業/2026-12-09_1930", "授業/2026-12-09_1930_2"));
+        assert!(dir_a.is_dir() && dir_b.is_dir());
+        assert_eq!(recording_dir(&r, &b).unwrap(), dir_b);
+        // 正しくない場所・id は断る
+        assert!(create_recording_dir_in(&r, "../x", t).is_err());
+        assert!(recording_dir(&r, "../x").is_err());
+        assert!(recording_dir(&r, "a//b").is_err());
+        assert!(recording_dir(&r, "").is_err());
         let _ = std::fs::remove_dir_all(&r);
     }
 

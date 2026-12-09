@@ -11,6 +11,8 @@ pub mod export;
 pub mod extract;
 pub mod imaging;
 pub mod import;
+pub mod folders;
+pub mod index;
 pub mod library;
 pub mod llm;
 pub mod notes;

@@ -27,6 +27,12 @@ pub(crate) struct SnipState {
     hid_main: bool,
 }
 
+impl SnipState {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+}
+
 // ---------------------------------------------------------------- 画面に返す形
 
 #[derive(Serialize)]
@@ -447,7 +453,12 @@ pub async fn import_media(app: AppHandle) -> Result<Option<String>, String> {
     }
     let root = st.root();
     let (now, started_at) = now_started_at();
-    let (id, dir) = library::create_recording_dir(&root, now).map_err(|e| format!("{e:#}"))?;
+    // 今開いているフォルダに入れる（消えていたらルート）。id はルートからの相対パス
+    let folder = {
+        let f = st.current_folder.lock().unwrap().clone();
+        if notate_core::folders::folder_exists(&root, &f) { f } else { String::new() }
+    };
+    let (id, dir) = library::create_recording_dir_in(&root, &folder, now).map_err(|e| format!("{e:#}"))?;
     let abort = match ai::begin(&app, &id, "import") {
         Ok(a) => a,
         Err(e) => {
