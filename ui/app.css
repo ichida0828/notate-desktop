@@ -27,6 +27,10 @@
 .item .t1 { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .item .t1 .grow { flex: 1; }
 .item .t2 { display: flex; gap: 10px; color: var(--sub); font-size: 12.5px; margin-top: 1px; align-items: center; }
+.item .t3 {
+  color: var(--sub); font-size: 12px; line-height: 1.45; margin-top: 3px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
 .item.selected .t1 { color: var(--blue); }
 .item .tag { font-size: 11px; font-weight: 400; color: var(--sub); border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; line-height: 18px; }
 .item .tag.live { color: var(--red); border-color: var(--red); }

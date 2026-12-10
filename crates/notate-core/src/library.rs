@@ -23,6 +23,9 @@ pub struct RecordingSummary {
     pub refine: String,
 }
 
+/// 一覧に出す要約の冒頭の文字数
+pub const SUMMARY_EXCERPT_CHARS: usize = 120;
+
 /// フォルダ名として安全な id か（`..` や区切り文字を弾く）
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')

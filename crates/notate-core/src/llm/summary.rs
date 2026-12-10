@@ -233,7 +233,113 @@ pub fn summarize_recording(g: &mut Gen, dir: &Path, rep: &mut Reporter) -> Resul
         anyhow::bail!("要約が空でした。もう一度お試しください");
     }
     write_summary(dir, &text)?;
+    // 題名がまだ無ければ、要約から AI に付けさせる。失敗しても要約はできているので、題名は付けずに終える
+    if meta.title.trim().is_empty() {
+        (rep.status)("題名を考えています…");
+        if let Ok(title) = make_title(g, &text) {
+            if !title.is_empty() {
+                // 要約のあいだに本文が直されているかもしれないので、読み直してから題名だけ変える
+                let mut now = library::load_meta(dir)?;
+                if now.title.trim().is_empty() {
+                    now.title = title;
+                    library::save_meta(dir, &now)?;
+                }
+            }
+        }
+    }
     Ok(text)
+}
+
+/// 題名の上限（文字）
+pub const TITLE_MAX_CHARS: usize = 30;
+
+/// 要約から題名を 1 つ作る（整えたもの。作れなければ空）
+pub fn make_title(g: &mut Gen, summary: &str) -> Result<String> {
+    let raw = g.run(&prompts::title_messages(summary), 60, 0.3, &mut |_| {})?;
+    Ok(clean_title(&raw))
+}
+
+/// モデルの出力から題名だけを取り出す: 最初の空でない行、「題名:」やかぎかっこ・記号・末尾の句点を除き、長すぎれば切る
+pub fn clean_title(raw: &str) -> String {
+    let line = raw.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let mut s = line.trim_start_matches(|c: char| c == '#' || c == '-' || c == '*' || c.is_whitespace()).to_string();
+    for p in ["題名：", "題名:", "タイトル：", "タイトル:"] {
+        if let Some(rest) = s.strip_prefix(p) {
+            s = rest.to_string();
+        }
+    }
+    let s = s.replace("**", "");
+    let s = s
+        .trim()
+        .trim_matches(|c: char| "「」『』\"'“”‘’【】`".contains(c) || c.is_whitespace())
+        .trim_end_matches(|c: char| c == '。' || c == '.')
+        .trim();
+    let s: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    s.chars().take(TITLE_MAX_CHARS).collect()
+}
+
+/// 一覧に出す要約の冒頭。「## 概要」の本文（無ければ見出し以外の最初の行から）を、
+/// 根拠の時刻 `[mm:ss]`・出典・Markdown の記号を除いて 1 行につなぎ、`max_chars` 文字までにする。
+pub fn summary_excerpt(text: &str, max_chars: usize) -> String {
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let body: Vec<&str> = match lines.iter().position(|l| l.starts_with('#') && l.contains("概要")) {
+        Some(i) => lines[i + 1..].iter().take_while(|l| !l.starts_with('#')).copied().collect(),
+        None => lines.iter().filter(|l| !l.starts_with('#')).copied().collect(),
+    };
+    let mut out = String::new();
+    for l in body {
+        let l = l.trim_start_matches(|c: char| c == '-' || c == '*' || c == '・' || c.is_whitespace());
+        let l = strip_refs(&l.replace("**", ""));
+        let l = l.trim();
+        if l.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(l);
+        if out.chars().count() >= max_chars {
+            break;
+        }
+    }
+    let mut s: String = out.chars().take(max_chars).collect();
+    if out.chars().count() > max_chars {
+        s.push('…');
+    }
+    s
+}
+
+/// `[00:10]`・`[#2 01:23]`・`[出典: 資料.pdf]` のような根拠の印を除く（ほかの角かっこは残す）
+fn strip_refs(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        match after.find(']') {
+            Some(close) => {
+                let inner = &after[..close];
+                let is_ref = inner.starts_with("出典")
+                    || (!inner.is_empty() && inner.contains(':') && inner.chars().all(|c| c.is_ascii_digit() || ":#〜~-–, 、".contains(c)));
+                if !is_ref {
+                    out.push('[');
+                    out.push_str(inner);
+                    out.push(']');
+                } else {
+                    // 印の前の空白を残さない
+                    let t = out.trim_end().len();
+                    out.truncate(t);
+                }
+                rest = &after[close + 1..];
+            }
+            None => {
+                out.push_str(&rest[open..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 
@@ -372,6 +478,70 @@ ok".to_string());
         assert!(read_summary(&dir).is_none());
         write_summary(&dir, "## 概要\nテスト [00:05]\n\n").unwrap();
         assert_eq!(read_summary(&dir).unwrap(), "## 概要\nテスト [00:05]");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 題名の出力を整える() {
+        assert_eq!(clean_title("「需要と供給の基礎」"), "需要と供給の基礎");
+        assert_eq!(clean_title("\n題名: **線形代数 第3回**。\n説明: …"), "線形代数 第3回");
+        assert_eq!(clean_title("# タイトル：  ゼミの  進め方 "), "ゼミの 進め方");
+        assert_eq!(clean_title(""), "");
+        assert_eq!(clean_title(&"あ".repeat(50)).chars().count(), TITLE_MAX_CHARS);
+    }
+
+    #[test]
+    fn 要約の冒頭は概要から根拠の印を除いて取る() {
+        let md = "## 概要\n- 需要曲線の傾きを説明した [00:10]。\n- 次回は小テスト [#2 05:00][出典: 資料.pdf]\n\n## 要点\n- ほか [01:00]";
+        assert_eq!(summary_excerpt(md, 100), "需要曲線の傾きを説明した。 次回は小テスト");
+        assert_eq!(summary_excerpt(md, 5), "需要曲線の…");
+        // 「概要」が無ければ見出し以外から
+        assert_eq!(summary_excerpt("## まとめ\n内容 [x] です", 100), "内容 [x] です");
+    }
+
+    fn rec_dir(name: &str, title: &str) -> std::path::PathBuf {
+        use crate::transcript::{Line, RecordingMeta, Speaker};
+        let dir = std::env::temp_dir().join(format!("notate-sumtitle-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let m = RecordingMeta {
+            version: 1,
+            title: title.into(),
+            id: name.into(),
+            started_at: "2026-12-10 10:00:00".into(),
+            duration_ms: 60_000,
+            model: "2b".into(),
+            refine: "done".into(),
+            stars_ms: vec![],
+            other_names: vec![],
+            lines: vec![Line { start_ms: 0, end_ms: 3000, speaker: Speaker::Other, text: "需要と供給の話".into(), star: false, edited: false, other_no: None }],
+        };
+        library::save_meta(&dir, &m).unwrap();
+        dir
+    }
+
+    fn summarize(dir: &Path) -> usize {
+        let mut chat = FakeChat::new(100_000, |m| if m[0].content.contains("題名を付ける") { "「需要と供給」".to_string() } else { "## 概要\n需要の話 [00:00]".to_string() });
+        let mut g = Gen { chat: &mut chat, abort: Arc::new(AtomicBool::new(false)) };
+        let mut rep = Reporter { status: &mut |_| {}, stream: &mut |_| {} };
+        summarize_recording(&mut g, dir, &mut rep).unwrap();
+        chat.calls.len()
+    }
+
+    #[test]
+    fn 題名が無ければ要約のあとに題名を付ける() {
+        let dir = rec_dir("auto", "");
+        assert_eq!(summarize(&dir), 2);
+        assert_eq!(library::load_meta(&dir).unwrap().title, "需要と供給");
+        assert!(read_summary(&dir).is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 付けた題名は変えない() {
+        let dir = rec_dir("keep", "第1回 経済学");
+        assert_eq!(summarize(&dir), 1);
+        assert_eq!(library::load_meta(&dir).unwrap().title, "第1回 経済学");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

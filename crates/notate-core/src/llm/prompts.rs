@@ -113,6 +113,12 @@ pub fn merge_notes_messages(notes: &str) -> Vec<ChatMessage> {
     vec![ChatMessage::system(system), ChatMessage::user(notes)]
 }
 
+/// 要約から録音の題名を 1 つ作らせる入力
+pub fn title_messages(summary: &str) -> Vec<ChatMessage> {
+    let system = "あなたは録音に題名を付けるアシスタントです。次の要約を読み、録音の内容が一目で分かる日本語の題名を 1 つだけ作ってください。20 文字以内の名詞句にし、題名だけを 1 行で出力してください。かぎかっこ・記号・説明・日付は付けないでください。";
+    vec![ChatMessage::system(system), ChatMessage::user(format!("要約:\n\n{}", summary.trim()))]
+}
+
 /// 質問用の system。`body` は時刻付きの本文（または、長いときは関係しそうな部分と要約）
 pub fn ask_system(body: &str, partial: bool) -> String {
     ask_system_with_refs(body, partial, "")

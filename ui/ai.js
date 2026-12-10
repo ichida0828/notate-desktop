@@ -357,6 +357,8 @@ listen('ai-done', async (ev) => {
     toast(data && data.refine === 'failed' ? '作り直しに失敗しました（2B を読めなかった可能性）。元の本文のままです' : '2B で作り直しました', data && data.refine !== 'failed');
   }
   if (S.selected === id && S.view && kind !== 'rebuild' && kind !== 'diarize') await loadAi(id);
+  // 要約のあとは AI が題名を付けていることがあるので、題名と一覧（要約の冒頭）を読み直す
+  if (kind === 'summary' && ok) await refreshAfterSummary(id);
   if (S.selected === id) renderDetail();
   else renderList();
 });

@@ -546,6 +546,8 @@ listen('ai-done', async (ev) => {
     if (!ok && q && id === 'folder:' + q.folder && S.folder === q.folder && !$('fv-ask-input').value) $('fv-ask-input').value = q.text;
     S.fv.pendingQ = null;
   }
+  // 録音ごとの要約と題名が増えているかもしれないので、一覧も読み直す
+  if (kind === 'folder_summary') await refreshList();
   if (id === folderJob()) {
     await loadFolderAi();
     await loadFolderInfo();

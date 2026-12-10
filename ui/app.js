@@ -191,8 +191,28 @@ function listItem(r) {
     else if (r.model === 'nano' && r.refine === 'failed') t1.appendChild(tag('その場の結果'));
   }
   b.append(t1, t2);
+  // 要約があれば、題名の下に冒頭を少しだけ出す
+  if (!r.live && r.summary) {
+    const t3 = document.createElement('div');
+    t3.className = 't3';
+    t3.textContent = r.summary;
+    t3.title = r.summary;
+    b.appendChild(t3);
+  }
   b.addEventListener('click', () => select(r.id));
   return b;
+}
+
+// 要約ができたあと: 一覧（題名・要約の冒頭）と、開いている録音の題名を読み直す
+async function refreshAfterSummary(id) {
+  await refreshList();
+  if (S.selected !== id || !S.view) return;
+  try {
+    const v = await invoke('get_recording', { id });
+    if (S.selected === id && S.view) S.view.meta.title = v.meta.title;
+  } catch (_) {
+    /* 読めなくても要約は済んでいる */
+  }
 }
 
 async function refreshList() {
