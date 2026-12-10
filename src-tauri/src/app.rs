@@ -202,6 +202,8 @@ fn do_start(app: &AppHandle) -> Result<RecordingInfo, String> {
         capture: notate_core::device_capture(notate_core::capture::CaptureOptions {
             mic_device_id: settings.mic_device_id.clone(),
             mic_device_name: settings.mic_device_name.clone(),
+            out_device_id: settings.out_device_id.clone(),
+            out_device_name: settings.out_device_name.clone(),
             notify: {
                 let app = app.clone();
                 Arc::new(move |msg: String| {
@@ -486,6 +488,43 @@ fn list_input_devices() -> Result<Vec<notate_core::capture::InputDevice>, String
         .map_err(|e| format!("マイクの一覧を取れませんでした: {e:#}"))
 }
 
+/// 出力デバイスの一覧（有効なものだけ。ループバックで録れる元）。
+#[tauri::command]
+fn list_output_devices() -> Result<Vec<notate_core::capture::OutputDevice>, String> {
+    std::thread::spawn(notate_core::capture::list_output_devices)
+        .join()
+        .map_err(|_| "出力の一覧を取れませんでした".to_string())?
+        .map_err(|e| format!("出力の一覧を取れませんでした: {e:#}"))
+}
+
+/// ホーム画面の選択欄から、録音に使うマイク（kind = "mic"）か出力（kind = "out"）を選ぶ。
+/// 録音中は変えられない（次の録音から使う）。id が空なら Windows の既定。
+#[tauri::command]
+fn set_audio_device(app: AppHandle, kind: String, id: String, name: String) -> Result<StateView, String> {
+    {
+        let st = app.state::<AppState>();
+        if st.active.lock().unwrap().is_some() {
+            return Err("録音中は変えられません。次の録音から使えます".into());
+        }
+        let mut settings = st.settings.lock().unwrap().clone();
+        let name = if id.is_empty() { String::new() } else { name };
+        match kind.as_str() {
+            "mic" => {
+                settings.mic_device_id = id;
+                settings.mic_device_name = name;
+            }
+            "out" => {
+                settings.out_device_id = id;
+                settings.out_device_name = name;
+            }
+            _ => return Err("不明なデバイスの種類です".into()),
+        }
+        settings.save(&st.settings_path).map_err(|e| format!("{e:#}"))?;
+        *st.settings.lock().unwrap() = settings;
+    }
+    Ok(state_view(&app))
+}
+
 #[tauri::command]
 async fn pick_folder(app: AppHandle) -> Option<String> {
     let p = app.dialog().file().blocking_pick_folder()?;
@@ -625,6 +664,8 @@ pub fn run() {
             mark_star,
             save_settings,
             list_input_devices,
+            list_output_devices,
+            set_audio_device,
             pick_folder,
             open_folder,
             show_main_window,

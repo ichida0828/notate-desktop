@@ -27,6 +27,10 @@ pub struct Settings {
     pub mic_device_id: String,
     /// 選んだマイクの表示名（見つからないときの案内用）
     pub mic_device_name: String,
+    /// PC の音（相手）を録る出力デバイスの WASAPI デバイス ID。空なら Windows の既定の出力
+    pub out_device_id: String,
+    /// 選んだ出力の表示名（見つからないときの案内用）
+    pub out_device_name: String,
     /// 再生で、両方の音が無音の区間を飛ばす
     pub skip_silence: bool,
     /// 再生の速さ（0.75〜2.0）
@@ -68,6 +72,8 @@ impl Default for Settings {
             final_threads: 6,
             mic_device_id: String::new(),
             mic_device_name: String::new(),
+            out_device_id: String::new(),
+            out_device_name: String::new(),
             skip_silence: false,
             playback_rate: 1.0,
             llm_model: llm_preset_path(LLM_PRESETS[0].1),
@@ -190,6 +196,34 @@ mod tests {
         let t = Settings::load(&p);
         assert_eq!(t.mic_device_id, "{0.0.1.00000000}.{abc-123}");
         assert_eq!(t.mic_device_name, "マイク配列 (Senary Audio)");
+        assert_eq!(t, s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 出力の項目が無い古い設定でも読めて既定の出力になる() {
+        let dir = std::env::temp_dir().join(format!("notate-set6-{}", std::process::id()));
+        let p = dir.join("settings.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&p, "{\"mic_device_id\": \"mic-1\", \"mic_device_name\": \"マイクA\"}").unwrap();
+        let s = Settings::load(&p);
+        assert_eq!(s.out_device_id, "");
+        assert_eq!(s.out_device_name, "");
+        assert_eq!(s.mic_device_id, "mic-1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn 出力の項目を保存して読み直せる() {
+        let dir = std::env::temp_dir().join(format!("notate-set7-{}", std::process::id()));
+        let p = dir.join("settings.json");
+        let mut s = Settings::default();
+        s.out_device_id = "{0.0.0.00000000}.{def-456}".into();
+        s.out_device_name = "スピーカー (Realtek Audio)".into();
+        s.save(&p).unwrap();
+        let t = Settings::load(&p);
+        assert_eq!(t.out_device_id, "{0.0.0.00000000}.{def-456}");
+        assert_eq!(t.out_device_name, "スピーカー (Realtek Audio)");
         assert_eq!(t, s);
         let _ = std::fs::remove_dir_all(&dir);
     }

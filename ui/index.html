@@ -11,9 +11,23 @@
   <aside class="side">
     <div class="side-head">
       <div class="brand">Notate</div>
-      <button id="btn-settings" class="icon-btn" title="設定" aria-label="設定">
+      <div class="head-right">
+        <div class="dev" id="dev-mic">
+          <button type="button" class="dev-btn" id="dev-mic-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="録音に使うマイク">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="dev-name" id="dev-mic-name">既定</span>
+          </button>
+          <div class="dev-menu" id="dev-mic-menu" role="listbox" hidden></div>
+        </div>
+        <div class="dev" id="dev-out">
+          <button type="button" class="dev-btn" id="dev-out-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="相手の音を録る出力">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><span class="dev-name" id="dev-out-name">既定</span>
+          </button>
+          <div class="dev-menu" id="dev-out-menu" role="listbox" hidden></div>
+        </div>
+        <button id="btn-settings" class="icon-btn" title="設定" aria-label="設定">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       </button>
+      </div>
     </div>
     <button id="btn-rec" class="rec-btn">
       <span class="dot"></span>
@@ -234,6 +248,10 @@
     <label>マイク
       <select id="s-mic"></select>
       <span class="hint" id="s-mic-hint"></span>
+    </label>
+    <label>相手の音を録る出力（スピーカー）
+      <select id="s-out"></select>
+      <span class="hint" id="s-out-hint"></span>
     </label>
     <label>録音の開始・停止のキー
       <input id="s-key-rec" type="text" readonly>

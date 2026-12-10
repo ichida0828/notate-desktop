@@ -27,23 +27,25 @@ fn we<E: std::fmt::Display>(e: E) -> anyhow::Error {
     anyhow!("{e}")
 }
 
-/// 入力デバイス（マイク）の情報。画面の選択欄に出す
+/// 音声デバイス（入力のマイク、または出力のスピーカー）の情報。画面の選択欄に出す
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct InputDevice {
     /// WASAPI のデバイス ID
     pub id: String,
     /// 表示名
     pub name: String,
-    /// Windows の既定の入力か
+    /// Windows の既定か
     pub is_default: bool,
 }
 
-/// 有効な入力デバイスの一覧。COM を使うので、呼ぶスレッドで MTA を初期化する。
-pub fn list_input_devices() -> Result<Vec<InputDevice>> {
+/// 出力デバイス（スピーカー）の情報。形は入力と同じ
+pub type OutputDevice = InputDevice;
+
+fn list_devices(dir: Direction) -> Result<Vec<InputDevice>> {
     let _ = wasapi::initialize_mta();
     let enumerator = DeviceEnumerator::new().map_err(we)?;
-    let default_id = enumerator.get_default_device(Direction::Capture).ok().and_then(|d| d.get_id().ok());
-    let col = enumerator.get_device_collection(Direction::Capture).map_err(we)?;
+    let default_id = enumerator.get_default_device(dir).ok().and_then(|d| d.get_id().ok());
+    let col = enumerator.get_device_collection(dir).map_err(we)?;
     let mut out = Vec::new();
     for dev in &col {
         let Ok(dev) = dev else { continue };
@@ -58,6 +60,16 @@ pub fn list_input_devices() -> Result<Vec<InputDevice>> {
     Ok(out)
 }
 
+/// 有効な入力デバイスの一覧。COM を使うので、呼ぶスレッドで MTA を初期化する。
+pub fn list_input_devices() -> Result<Vec<InputDevice>> {
+    list_devices(Direction::Capture)
+}
+
+/// 有効な出力デバイスの一覧（ループバックで録れる元）。
+pub fn list_output_devices() -> Result<Vec<OutputDevice>> {
+    list_devices(Direction::Render)
+}
+
 /// 録音に使うデバイスの選び方
 #[derive(Clone)]
 pub struct CaptureOptions {
@@ -65,42 +77,51 @@ pub struct CaptureOptions {
     pub mic_device_id: String,
     /// 保存した表示名（案内文用）
     pub mic_device_name: String,
-    /// 選んだマイクが見つからず既定に戻したときなどの知らせ先
+    /// PC の音を録る出力デバイスの ID。空なら Windows の既定の出力
+    pub out_device_id: String,
+    /// 保存した出力の表示名（案内文用）
+    pub out_device_name: String,
+    /// 選んだデバイスが見つからず既定に戻したときなどの知らせ先
     pub notify: Arc<dyn Fn(String) + Send + Sync>,
 }
 
 impl CaptureOptions {
-    /// 既定のマイクを使い、知らせはログに出すだけ
+    /// 既定のマイクと既定の出力を使い、知らせはログに出すだけ
     pub fn default_mic() -> Self {
         CaptureOptions {
             mic_device_id: String::new(),
             mic_device_name: String::new(),
+            out_device_id: String::new(),
+            out_device_name: String::new(),
             notify: Arc::new(|m| eprintln!("[notate] {m}")),
         }
     }
 }
 
-/// 開くデバイスを選ぶ。マイクは設定の ID を優先し、見つからない・無効なら既定に戻して知らせる。
-/// PC の音は常に既定の出力（ループバック）。
+/// 開くデバイスを選ぶ。設定の ID を優先し、見つからない・無効なら既定に戻して知らせる。
+/// マイクは入力デバイス、PC の音は出力デバイスのループバック。
 fn pick_device(enumerator: &DeviceEnumerator, speaker: Speaker, opts: &CaptureOptions) -> Result<wasapi::Device> {
-    if speaker != Speaker::Me {
-        return enumerator.get_default_device(Direction::Render).map_err(we);
-    }
-    let id = opts.mic_device_id.trim();
+    let (dir, id, name, what, default_what) = if speaker == Speaker::Me {
+        (Direction::Capture, opts.mic_device_id.trim(), opts.mic_device_name.as_str(), "マイク", "既定のマイク")
+    } else {
+        (Direction::Render, opts.out_device_id.trim(), opts.out_device_name.as_str(), "出力", "既定の出力")
+    };
     if !id.is_empty() {
         let chosen = enumerator
             .get_device(id)
             .ok()
-            .filter(|d| matches!(d.get_state(), Ok(DeviceState::Active)));
+            .filter(|d| matches!(d.get_state(), Ok(DeviceState::Active)))
+            // 入力と出力の ID を取り違えていないか（向きが違うデバイスは使わない）
+            .filter(|d| d.get_direction() == dir);
         match chosen {
             Some(d) => return Ok(d),
             None => {
-                let label = if opts.mic_device_name.is_empty() { id } else { opts.mic_device_name.as_str() };
-                (opts.notify)(format!("選んだマイク「{label}」が見つからないので、Windows の既定のマイクで録音します"));
+                let label = if name.is_empty() { id } else { name };
+                (opts.notify)(format!("選んだ{what}「{label}」が見つからないので、Windows の{default_what}で録音します"));
             }
         }
     }
-    enumerator.get_default_device(Direction::Capture).map_err(we)
+    enumerator.get_default_device(dir).map_err(we)
 }
 
 /// デバイスを開く。まず Windows に 16kHz モノラルへ変換してもらい、だめなら機器の形式で開いて自分で変換する。

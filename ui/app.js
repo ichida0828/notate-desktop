@@ -1098,6 +1098,7 @@ function applyRecordingState() {
   const rec = S.recording;
   $('btn-rec').classList.toggle('recording', !!rec);
   $('rec-label').textContent = rec ? '録音を停止' : '録音を開始';
+  renderDeviceButtons();
 }
 $('btn-rec').addEventListener('click', async () => {
   try {
@@ -1495,14 +1496,21 @@ for (const id of ['s-key-rec', 's-key-star', 's-key-shot']) {
     if (v) $(id).value = v;
   });
 }
-// マイクの選択欄。value は WASAPI のデバイス ID（空 = Windows の既定）
+// マイクと出力の選択欄。value は WASAPI のデバイス ID（空 = Windows の既定）
 async function fillMicSelect(s) {
-  const sel = $('s-mic');
+  await Promise.all([fillDevSelect(s, 'mic'), fillDevSelect(s, 'out')]);
+}
+async function fillDevSelect(s, kind) {
+  const isMic = kind === 'mic';
+  const what = isMic ? 'マイク' : '出力';
+  const curId = (isMic ? s.mic_device_id : s.out_device_id) || '';
+  const curName = (isMic ? s.mic_device_name : s.out_device_name) || '';
+  const sel = $(`s-${kind}`);
   sel.replaceChildren();
   let devices = [];
   let failed = null;
   try {
-    devices = await invoke('list_input_devices');
+    devices = await invoke(isMic ? 'list_input_devices' : 'list_output_devices');
   } catch (e) {
     failed = String(e);
   }
@@ -1518,19 +1526,19 @@ async function fillMicSelect(s) {
     sel.appendChild(o);
   }
   let note = '';
-  if (s.mic_device_id && !devices.some((d) => d.id === s.mic_device_id)) {
-    // 選んだマイクが今は無い: 項目は残し、録音時は既定に戻ることを伝える
+  if (curId && !devices.some((d) => d.id === curId)) {
+    // 選んだデバイスが今は無い: 項目は残し、録音時は既定に戻ることを伝える
     const o = document.createElement('option');
-    o.value = s.mic_device_id;
-    o.dataset.name = s.mic_device_name || '';
-    o.textContent = `${s.mic_device_name || '選んだマイク'}（見つかりません）`;
+    o.value = curId;
+    o.dataset.name = curName;
+    o.textContent = `${curName || `選んだ${what}`}（見つかりません）`;
     sel.appendChild(o);
-    note = '選んだマイクが見つからないため、録音は Windows の既定のマイクで行います。';
+    note = `選んだ${what}が見つからないため、録音は Windows の既定の${what}で行います。`;
   }
-  sel.value = s.mic_device_id || '';
+  sel.value = curId;
   if (failed) note = failed;
   if (S.recording) note += (note ? ' ' : '') + '録音中です。変更は次の録音から反映されます。';
-  $('s-mic-hint').textContent = note;
+  $(`s-${kind}-hint`).textContent = note;
 }
 function openSettings() {
   const s = S.settings;
@@ -1558,8 +1566,8 @@ $('s-pick').addEventListener('click', async () => {
   if (p) $('s-root').value = p;
 });
 // 選んだマイクの表示名（既定を選んだときは空）
-function micName() {
-  const o = $('s-mic').selectedOptions[0];
+function micName(kind = 'mic') {
+  const o = $(`s-${kind}`).selectedOptions[0];
   if (!o || !o.value) return '';
   return o.dataset.name !== undefined ? o.dataset.name : o.textContent;
 }
@@ -1573,6 +1581,8 @@ $('dlg-form').addEventListener('submit', async (e) => {
     big_model: $('s-big').value.trim(),
     mic_device_id: $('s-mic').value,
     mic_device_name: micName(),
+    out_device_id: $('s-out').value,
+    out_device_name: micName('out'),
     shortcut_record: $('s-key-rec').value.trim(),
     shortcut_star: $('s-key-star').value.trim(),
     shortcut_shot: $('s-key-shot').value.trim(),
@@ -1591,6 +1601,134 @@ $('dlg-form').addEventListener('submit', async (e) => {
     toast(String(err));
   }
 });
+
+// ---------------------------------------------------------------- ホーム画面の入力・出力の選択欄
+// kind: 'mic'（録音に使うマイク）／'out'（相手の音を録る出力のループバック元）。
+// 一覧は開くたびに取り直す（USB の抜き差しに追従）。録音中は変えられない（次の録音から）。
+const DEV = {
+  mic: { cmd: 'list_input_devices', idKey: 'mic_device_id', nameKey: 'mic_device_name', what: 'マイク', defName: 'Windows の既定のマイク' },
+  out: { cmd: 'list_output_devices', idKey: 'out_device_id', nameKey: 'out_device_name', what: '出力', defName: 'Windows の既定の出力' },
+};
+function devShortName(kind) {
+  const d = DEV[kind];
+  return (S.settings && S.settings[d.nameKey]) || '既定';
+}
+function renderDeviceButtons() {
+  for (const kind of Object.keys(DEV)) {
+    const d = DEV[kind];
+    const id = (S.settings && S.settings[d.idKey]) || '';
+    const name = id ? devShortName(kind) : '既定';
+    const btn = $(`dev-${kind}-btn`);
+    $(`dev-${kind}-name`).textContent = name;
+    const locked = !!S.recording;
+    btn.disabled = locked;
+    // 一覧が開くのでふだんはツールチップを出さない。録音中だけ理由を出す
+    btn.title = locked ? '録音中は変えられません（次の録音から使えます）' : '';
+    btn.setAttribute('aria-label', `${kind === 'mic' ? '録音に使うマイク' : '相手の音を録る出力'}: ${id ? devShortName(kind) : d.defName}`);
+    btn.classList.toggle('custom', !!id);
+    if (locked) closeDeviceMenu(kind);
+  }
+}
+function closeDeviceMenu(kind) {
+  const m = $(`dev-${kind}-menu`);
+  if (!m.hidden) m.hidden = true;
+  $(`dev-${kind}-btn`).setAttribute('aria-expanded', 'false');
+}
+function closeAllDeviceMenus(except) {
+  for (const k of Object.keys(DEV)) if (k !== except) closeDeviceMenu(k);
+}
+async function pickDevice(kind, id, name) {
+  closeDeviceMenu(kind);
+  try {
+    applyState(await invoke('set_audio_device', { kind, id, name }));
+    if ($('dlg').open) fillMicSelect(S.settings);
+  } catch (e) {
+    toast(String(e));
+  }
+}
+async function openDeviceMenu(kind) {
+  const d = DEV[kind];
+  const menu = $(`dev-${kind}-menu`);
+  closeAllDeviceMenus(kind);
+  menu.hidden = false;
+  $(`dev-${kind}-btn`).setAttribute('aria-expanded', 'true');
+  menu.replaceChildren();
+  const note = document.createElement('div');
+  note.className = 'dev-note';
+  note.textContent = '一覧を取っています…';
+  menu.appendChild(note);
+  let devices = [];
+  let failed = null;
+  try {
+    devices = await invoke(d.cmd);
+  } catch (e) {
+    failed = String(e);
+  }
+  if (menu.hidden) return; // 取っている間に閉じられた
+  const curId = (S.settings && S.settings[d.idKey]) || '';
+  menu.replaceChildren();
+  const title = document.createElement('div');
+  title.className = 'dev-title';
+  title.textContent = kind === 'mic' ? '録音に使うマイク' : '相手の音を録る出力';
+  menu.appendChild(title);
+  const add = (id, label, name, cls) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'option');
+    b.className = 'dev-item' + (id === curId ? ' sel' : '') + (cls ? ' ' + cls : '');
+    b.textContent = label;
+    b.title = label;
+    b.setAttribute('aria-selected', id === curId ? 'true' : 'false');
+    b.addEventListener('click', () => pickDevice(kind, id, name));
+    menu.appendChild(b);
+  };
+  const def = devices.find((x) => x.is_default);
+  add('', def ? `Windows の既定（今は ${def.name}）` : 'Windows の既定', '');
+  for (const x of devices) add(x.id, x.name, x.name);
+  if (curId && !devices.some((x) => x.id === curId)) {
+    const nm = S.settings[d.nameKey] || `選んだ${d.what}`;
+    add(curId, `${nm}（見つかりません）`, S.settings[d.nameKey] || '', 'missing');
+  }
+  if (failed) {
+    const n = document.createElement('div');
+    n.className = 'dev-note';
+    n.textContent = failed;
+    menu.appendChild(n);
+  }
+}
+// クリックで開閉、カーソルを合わせても開く。離れて少したったら閉じる
+const devHoverTimer = {};
+const devHoverOpened = {};
+for (const kind of Object.keys(DEV)) {
+  const wrap = $(`dev-${kind}`);
+  $(`dev-${kind}-btn`).addEventListener('click', () => {
+    if (S.recording) return;
+    if ($(`dev-${kind}-menu`).hidden) openDeviceMenu(kind);
+    // カーソルを合わせて開いた直後のクリックでは閉じない
+    else if (devHoverOpened[kind]) devHoverOpened[kind] = false;
+    else closeDeviceMenu(kind);
+  });
+  wrap.addEventListener('mouseenter', () => {
+    clearTimeout(devHoverTimer[kind]);
+    if (S.recording) return;
+    if ($(`dev-${kind}-menu`).hidden) {
+      devHoverOpened[kind] = true;
+      openDeviceMenu(kind);
+    }
+  });
+  wrap.addEventListener('mouseleave', () => {
+    clearTimeout(devHoverTimer[kind]);
+    devHoverOpened[kind] = false;
+    devHoverTimer[kind] = setTimeout(() => closeDeviceMenu(kind), 350);
+  });
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.dev')) closeAllDeviceMenus();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeAllDeviceMenus();
+});
+window.addEventListener('blur', () => closeAllDeviceMenus());
 
 function applyState(st) {
   S.settings = st.settings;

@@ -4,7 +4,7 @@
 /* 左: 一覧 */
 .side { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .side-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 8px 20px; }
-.brand { font-size: 18px; font-weight: 700; letter-spacing: 0.02em; }
+.brand { flex: none; font-size: 18px; font-weight: 700; letter-spacing: 0.02em; }
 .icon-btn { border: none; background: transparent; padding: 6px; border-radius: 8px; color: var(--sub); display: grid; place-items: center; }
 .icon-btn:hover { background: var(--hover); color: var(--ink); }
 .rec-btn {
@@ -315,3 +315,27 @@ body.dragging { user-select: none; cursor: grabbing; }
 .fv-body { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; max-width: 900px; margin: 0 auto; }
 .fv-body .tabs { margin: 0 28px; padding-left: 0; }
 .fv-body .pane { padding: 0 12px; }
+
+/* ホーム画面の入力（マイク）・出力（スピーカー）の選択欄。歯車の左に並べる */
+.side-head { gap: 8px; }
+.head-right { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1 1 auto; justify-content: flex-end; }
+.head-right .icon-btn { flex: none; }
+.dev { position: relative; flex: none; }
+/* カーソルをボタンから一覧へ動かす間に閉じないよう、すき間を埋める */
+.dev-menu::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; height: 6px; }
+.dev-btn { position: relative; display: grid; place-items: center; padding: 6px; color: var(--sub); background: transparent; border: none; border-radius: 8px; }
+.dev-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.dev-btn svg { width: 18px; height: 18px; }
+.dev-btn[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
+/* 既定以外を選んでいるときは青い点で知らせる */
+.dev-btn.custom::after { content: ""; position: absolute; right: 4px; top: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
+.dev-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.dev-name { display: none; }
+.dev-menu { position: absolute; left: 0; top: calc(100% + 4px); z-index: 30; width: max-content; min-width: 100%; max-width: min(300px, calc(100vw - 24px)); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 4px; }
+/* 一覧はアイコンの左端から右へ開く（左は画面の端なので） */
+.dev-menu .dev-title { font-size: 11px; color: var(--sub); padding: 4px 8px 2px; }
+.dev-menu .dev-item { display: block; width: 100%; text-align: left; border: none; background: transparent; color: var(--ink); font-size: 12.5px; padding: 6px 8px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-menu .dev-item:hover { background: var(--hover); }
+.dev-menu .dev-item.sel { background: var(--blue-soft); color: var(--blue); font-weight: 600; }
+.dev-menu .dev-item.missing { color: var(--sub); }
+.dev-menu .dev-note { font-size: 12px; color: var(--sub); padding: 6px 8px; }
