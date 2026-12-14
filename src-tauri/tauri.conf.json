@@ -10,6 +10,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Notate",
         "url": "index.html",
         "width": 1080,
@@ -20,6 +21,7 @@
       },
       {
         "label": "mini",
+        "create": false,
         "title": "Notate 録音中",
         "url": "mini.html",
         "width": 360,

@@ -604,6 +604,11 @@ pub fn run() {
             });
             allow_root(&handle, &handle.state::<AppState>().root());
 
+            // 窓は状態を用意したあとで作る（設定から自動で作ると、画面の問い合わせが manage より先に届いて落ちることがある）
+            for w in app.config().app.windows.clone() {
+                tauri::WebviewWindowBuilder::from_config(&handle, &w)?.build()?;
+            }
+
             // タスクトレイ
             let open = MenuItem::with_id(app, "open", "開く", true, None::<&str>)?;
             let toggle = MenuItem::with_id(app, "toggle", "録音を開始", true, None::<&str>)?;
