@@ -182,3 +182,19 @@ cargo run -p notate-core --example mic_check
 
 - 会議の相手に録音を知らせるのは本人です。アプリでは扱いません。
 - `crates/notate-asr/Cargo.toml` は CrispASR のソースを相対パス（`../../../lecture-transcriber/third_party/CrispASR/crispasr-sys`。for-claude フォルダの中で notate-desktop とスマホ版が並んでいる前提）で参照しています。置き場所が違うときはこのパスを直してください。
+
+## ライセンス
+
+- このリポジトリのコード: MIT（`LICENSE`）
+- CrispASR（文字起こし・言語モデルの実行に使う。ソースはスマホ版の `third_party/CrispASR`）: MIT
+- 使う Rust のクレート（Tauri・wasapi など）は、それぞれのライセンスに従います（`Cargo.lock` を参照）。
+
+モデルはこのリポジトリに含めず、各自で入手して置きます（話者の区別のモデルはアプリ内でダウンロード）。モデルのライセンスは次のとおりです。
+
+| モデル | 出典 | ライセンス |
+|---|---|---|
+| Cohere Transcribe 2 Nano / Cohere Transcribe 2（2B） | Cohere | Apache 2.0 |
+| Qwen3.5-9B / Qwen3.5-4B | Qwen | Apache 2.0 |
+| LFM2.5-1.2B-JP | Liquid AI | LFM Open License v1.0（Apache 2.0 や MIT とは条件が違うので、使う前に本文を確認） |
+| `pyannote-seg-3.0.gguf` | [cstr/pyannote-v3-segmentation-GGUF](https://huggingface.co/cstr/pyannote-v3-segmentation-GGUF)（pyannote segmentation 3.0 の GGUF 変換） | MIT |
+| `titanet-large.gguf` | [cstr/titanet-large-GGUF](https://huggingface.co/cstr/titanet-large-GGUF)（NVIDIA NeMo TitaNet-Large の GGUF 変換） | CC-BY-4.0（表示が必要。元モデル: NVIDIA TitaNet-Large） |
