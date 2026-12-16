@@ -549,6 +549,8 @@ fn show_main_window(app: AppHandle) {
 
 pub fn run() {
     tauri::Builder::default()
+        // 2 回目に起動されたら、新しく立ち上げずに開いている窓を前に出す（トレイのアイコンが増えないように）
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
